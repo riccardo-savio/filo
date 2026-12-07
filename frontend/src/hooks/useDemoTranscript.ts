@@ -9,7 +9,9 @@ interface Opts {
 
 /**
  * Plays DEMO_LINES through `onText` at a speaking-like pace, so the app can
- * be tried (and recorded) without a microphone. Stops after the last line.
+ * be tried (and recorded) without a microphone. After the last line it
+ * stays "recording", like a quiet microphone, until `stop` is called; so
+ * pressing start again cannot replay the script into the same session.
  */
 export function useDemoTranscript({ onText, intervalMs = 2500 }: Opts) {
   const [recording, setRecording] = useState(false);
@@ -32,7 +34,10 @@ export function useDemoTranscript({ onText, intervalMs = 2500 }: Opts) {
     timerRef.current = setInterval(() => {
       onTextRef.current(DEMO_LINES[next]);
       next += 1;
-      if (next >= DEMO_LINES.length) stop();
+      if (next >= DEMO_LINES.length && timerRef.current !== null) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
     }, intervalMs);
   }, [intervalMs, stop]);
 
