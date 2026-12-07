@@ -26,18 +26,20 @@ from app.adapters.llm import LLMAdapter
 from app.adapters.transcription import TranscriptionAdapter
 from app.core.config import settings
 from app.core.db import SessionLocal
-from app.models.checklist_item import ChecklistItem
 from app.models.session import Session as SessionModel
 from app.prompts import corrector as corrector_prompt
 from app.prompts import extractor as extractor_prompt
 from app.prompts.classifier import OpenItemForPrompt, build_messages
-from app.schemas.checklist import ChecklistItemOut
 from app.schemas.llm import parse_corrector, parse_extractor
 from app.schemas.suggestion import SuggestionOut
+from app.services.checklist_store import (
+    apply_updates,
+    serialize_items,
+    snapshot_items,
+)
 from app.services.suggestions import Suggestion, SuggestionStore
 from app.services.topic_classifier import (
     ClassifierRules,
-    ItemSnapshot,
     ItemUpdate,
 )
 from app.services.transcript_buffer import TranscriptBuffer
@@ -165,7 +167,7 @@ class SessionRuntime:
 
         window = self.buffer.classifier_window_text()
         with _db_session() as db:
-            items = self._snapshot_items(db)
+            items = snapshot_items(db, self.session_id)
 
         eligible = self.rules.eligible_items(items)
         if not eligible:
@@ -222,49 +224,14 @@ class SessionRuntime:
                 )
         self._last_classifier_words = self.buffer.total_words
 
-    def _snapshot_items(self, db: OrmSession) -> list[ItemSnapshot]:
-        rows = (
-            db.query(ChecklistItem)
-            .filter(ChecklistItem.session_id == self.session_id)
-            .all()
-        )
-        return [
-            ItemSnapshot(
-                id=r.id,
-                title=r.title,
-                description=r.description,
-                state=r.state,
-                cooldown_cycles=r.cooldown_cycles,
-            )
-            for r in rows
-        ]
-
     async def _apply_and_broadcast(self, updates: list[ItemUpdate]) -> None:
         with _db_session() as db:
-            for u in updates:
-                row = db.get(ChecklistItem, u.id)
-                if row is None:
-                    continue
-                if u.state is not None:
-                    row.state = u.state
-                if u.evidence is not None:
-                    row.evidence = u.evidence
-                if u.cooldown_cycles is not None:
-                    row.cooldown_cycles = u.cooldown_cycles
-            db.commit()
+            apply_updates(db, updates)
         await self._broadcast_checklist()
 
     async def _broadcast_checklist(self) -> None:
         with _db_session() as db:
-            rows = (
-                db.query(ChecklistItem)
-                .filter(ChecklistItem.session_id == self.session_id)
-                .order_by(ChecklistItem.order)
-                .all()
-            )
-            payload = [
-                ChecklistItemOut.model_validate(r).model_dump(mode="json") for r in rows
-            ]
+            payload = serialize_items(db, self.session_id)
         await self.send({"type": "checklist_delta", "items": payload})
 
     async def _broadcast_transcript(self) -> None:
@@ -353,12 +320,7 @@ class SessionRuntime:
 
         window = self.buffer.classifier_window_text(seconds=settings.extractor_window_s)
         with _db_session() as db:
-            rows = (
-                db.query(ChecklistItem)
-                .filter(ChecklistItem.session_id == self.session_id)
-                .all()
-            )
-            existing_titles = [r.title for r in rows]
+            existing_titles = [i.title for i in snapshot_items(db, self.session_id)]
 
         rejected = self.suggestions.rejected_norms()
         active = self.suggestions.active()

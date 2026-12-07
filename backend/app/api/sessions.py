@@ -4,7 +4,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import func
 from sqlalchemy.orm import Session as OrmSession
 
 from app.core.config import settings
@@ -17,6 +16,7 @@ from app.schemas.session import SessionCreate, SessionOut
 from app.schemas.suggestion import SuggestionOut
 from app.schemas.template import TemplateCreate, TemplateOut
 from app.services import item_transitions as transitions
+from app.services.checklist_store import next_item_order
 from app.services.item_transitions import (
     InvalidTransition,
     Transition,
@@ -145,12 +145,7 @@ async def add_item_live(
     if not title:
         raise HTTPException(status_code=400, detail="title is required")
 
-    next_order = (
-        db.query(func.max(ChecklistItem.order))
-        .filter(ChecklistItem.session_id == session_id)
-        .scalar()
-        or -1
-    ) + 1
+    next_order = next_item_order(db, session_id)
     item = ChecklistItem(
         id=str(uuid.uuid4()),
         session_id=session_id,
@@ -256,12 +251,7 @@ async def accept_suggestion(
     if sugg is None:
         raise HTTPException(status_code=404, detail="suggestion not found")
 
-    next_order = (
-        db.query(func.max(ChecklistItem.order))
-        .filter(ChecklistItem.session_id == session_id)
-        .scalar()
-        or -1
-    ) + 1
+    next_order = next_item_order(db, session_id)
     state = ItemState.DISCUSSED if sugg.evidence else ItemState.OPEN
     item = ChecklistItem(
         id=str(uuid.uuid4()),
