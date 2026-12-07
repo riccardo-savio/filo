@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.models.checklist_item import ItemState
+from app.schemas.llm import parse_classifier
 
 log = logging.getLogger(__name__)
 
@@ -90,42 +91,23 @@ class ClassifierRules:
                     ItemUpdate(id=item.id, cooldown_cycles=item.cooldown_cycles - 1)
                 )
 
-        if llm_response is None:
-            return updates
-
-        touched = llm_response.get("touched_items")
-        if not isinstance(touched, list):
-            log.warning("llm response missing 'touched_items' list")
+        parsed = parse_classifier(llm_response)
+        if parsed is None:
             return updates
 
         by_id = {i.id: i for i in items}
-        for entry in touched:
-            if not isinstance(entry, dict):
-                continue
-            item_id = entry.get("item_id")
-            level = entry.get("level")
-            if not isinstance(item_id, str):
-                continue
-            if level not in _LEVEL_TO_STATE:
-                continue
-
-            target = by_id.get(item_id)
+        for entry in parsed.touched_items:
+            target = by_id.get(entry.item_id)
             if target is None:
-                log.debug("llm flagged unknown item_id=%s", item_id)
+                log.debug("llm flagged unknown item_id=%s", entry.item_id)
                 continue
-            if target.state != ItemState.OPEN:
+            if target.state != ItemState.OPEN or target.cooldown_cycles > 0:
                 continue
-            if target.cooldown_cycles > 0:
-                continue
-
-            evidence = entry.get("evidence")
             updates.append(
                 ItemUpdate(
                     id=target.id,
-                    state=_LEVEL_TO_STATE[level],
-                    evidence=evidence
-                    if isinstance(evidence, str) and evidence.strip()
-                    else None,
+                    state=_LEVEL_TO_STATE[entry.level],
+                    evidence=entry.evidence,
                 )
             )
         return updates

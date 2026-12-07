@@ -32,6 +32,7 @@ from app.prompts import corrector as corrector_prompt
 from app.prompts import extractor as extractor_prompt
 from app.prompts.classifier import OpenItemForPrompt, build_messages
 from app.schemas.checklist import ChecklistItemOut
+from app.schemas.llm import parse_corrector, parse_extractor
 from app.schemas.suggestion import SuggestionOut
 from app.services.suggestions import Suggestion, SuggestionStore
 from app.services.topic_classifier import (
@@ -301,21 +302,16 @@ class SessionRuntime:
             f"running on last {len(snapshot_raw)} chars ({new_words} new words)",
         )
         messages = corrector_prompt.build_messages(snapshot_raw)
-        resp = await self.llm.chat_json(messages)
-        if resp is None:
+        parsed = parse_corrector(await self.llm.chat_json(messages))
+        if parsed is None:
             await self._dev_log(
-                "corrector", "LLM call failed/invalid JSON", level="warn"
+                "corrector",
+                "LLM call failed or returned no 'cleaned' text",
+                level="warn",
             )
             self._last_corrector_words = self.buffer.total_words
             return
-
-        cleaned = resp.get("cleaned")
-        if not isinstance(cleaned, str) or not cleaned.strip():
-            await self._dev_log(
-                "corrector", "LLM returned no 'cleaned' field", level="warn"
-            )
-            self._last_corrector_words = self.buffer.total_words
-            return
+        cleaned = parsed.cleaned
 
         # corrector_snapshot reads display_text, not raw — so the snapshot may
         # already contain a previous polish. We need to install the new
@@ -385,65 +381,36 @@ class SessionRuntime:
         messages = extractor_prompt.build_messages(
             existing_titles, active_payload, rejected, window
         )
-        resp = await self.llm.chat_json(messages)
+        result = parse_extractor(await self.llm.chat_json(messages))
         self._last_extractor_words = self.buffer.total_words
-        if resp is None:
+        if result is None:
             await self._dev_log(
                 "extractor", "LLM call failed/invalid JSON", level="warn"
             )
             return
+        response, drops = result
 
         # Re-evaluation: drop obsolete suggestions the LLM flagged.
-        obsolete_raw = resp.get("obsolete")
-        expired = 0
-        if isinstance(obsolete_raw, list):
-            for sid in obsolete_raw:
-                if isinstance(sid, str) and self.suggestions.expire(sid):
-                    expired += 1
+        expired = sum(1 for sid in response.obsolete if self.suggestions.expire(sid))
 
-        # Parse + filter new suggestions.
-        raw_new = resp.get("new")
-        new_suggestions: list[Suggestion] = []
-        low_conf_dropped = 0
-        no_evidence_dropped = 0
-        if isinstance(raw_new, list):
-            for entry in raw_new:
-                if not isinstance(entry, dict):
-                    continue
-                title = entry.get("title")
-                if not isinstance(title, str) or not title.strip():
-                    continue
-                conf = entry.get("confidence")
-                if conf not in ("high", "medium"):
-                    # "low" or malformed → drop.
-                    low_conf_dropped += 1
-                    continue
-                ev = entry.get("evidence")
-                if not isinstance(ev, str) or not ev.strip():
-                    no_evidence_dropped += 1
-                    continue
-                desc = entry.get("description")
-                rationale = entry.get("rationale") or ""
-                new_suggestions.append(
-                    Suggestion(
-                        id=str(uuid.uuid4()),
-                        title=title.strip(),
-                        description=desc
-                        if isinstance(desc, str) and desc.strip()
-                        else None,
-                        rationale=rationale if isinstance(rationale, str) else "",
-                        evidence=ev.strip(),
-                        confidence=conf,
-                    )
-                )
-
+        new_suggestions = [
+            Suggestion(
+                id=str(uuid.uuid4()),
+                title=n.title,
+                description=n.description,
+                rationale=n.rationale,
+                evidence=n.evidence,
+                confidence="high" if n.confidence == "high" else "medium",
+            )
+            for n in response.new
+        ]
         added = self.suggestions.merge(new_suggestions, existing_titles)
 
         dropped_notes: list[str] = []
-        if low_conf_dropped:
-            dropped_notes.append(f"{low_conf_dropped} low/unknown confidence")
-        if no_evidence_dropped:
-            dropped_notes.append(f"{no_evidence_dropped} missing evidence")
+        if drops.low_confidence:
+            dropped_notes.append(f"{drops.low_confidence} low confidence")
+        if drops.invalid:
+            dropped_notes.append(f"{drops.invalid} malformed/missing evidence")
         dropped_str = f" (dropped {', '.join(dropped_notes)})" if dropped_notes else ""
 
         await self._dev_log(
