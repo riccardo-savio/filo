@@ -44,7 +44,11 @@ export function LiveSession({ session, onExit }: Props) {
     });
   }, []);
 
-  const { state: wsState, sendAudio, sendText } = useSessionSocket({
+  const {
+    state: wsState,
+    sendAudio,
+    sendText,
+  } = useSessionSocket({
     sessionId: socketActive ? session.id : null,
     onTranscript: setTranscript,
     onChecklist: setItems,
@@ -152,7 +156,8 @@ export function LiveSession({ session, onExit }: Props) {
               Checklist
             </h2>
             <span className="text-xs text-slate-400 tabular-nums">
-              {items.filter((i) => i.state === "discussed").length}/{items.length} discussi
+              {items.filter((i) => i.state === "discussed").length}/
+              {items.length} discussi
             </span>
           </header>
           <div className="flex-1 overflow-y-auto p-4">

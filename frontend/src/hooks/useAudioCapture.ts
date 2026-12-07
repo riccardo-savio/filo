@@ -18,7 +18,10 @@ const PREFERRED_MIME_TYPES = [
 
 function pickMimeType(): string | undefined {
   for (const t of PREFERRED_MIME_TYPES) {
-    if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(t)) {
+    if (
+      typeof MediaRecorder !== "undefined" &&
+      MediaRecorder.isTypeSupported(t)
+    ) {
       return t;
     }
   }

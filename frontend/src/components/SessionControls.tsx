@@ -57,7 +57,9 @@ export function SessionControls({
             title="La condivisione audio da schermo funziona solo per singole schede di Chrome/Edge."
           >
             <option value="microphone">Microfono</option>
-            <option value="tab">Scheda Chrome (con 'Condividi audio scheda')</option>
+            <option value="tab">
+              Scheda Chrome (con 'Condividi audio scheda')
+            </option>
             <option value="chrome">Microfono – trascrizione di Chrome</option>
           </select>
         </label>
