@@ -1,18 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { wsUrl } from "../lib/api";
-import type {
-  ChecklistItem,
-  DevLogEntry,
-  Suggestion,
-  WSEvent,
-} from "../lib/types";
+import type { WSEvent } from "../lib/types";
+import { parseWSEvent } from "../lib/wsEvents";
 
 interface UseSessionSocketOpts {
   sessionId: string | null;
-  onTranscript: (text: string) => void;
-  onChecklist: (items: ChecklistItem[]) => void;
-  onSuggestions?: (suggestions: Suggestion[]) => void;
-  onLog?: (entry: DevLogEntry) => void;
+  /** Every well-formed server event (see lib/wsEvents). */
+  onEvent: (event: WSEvent) => void;
+  /** Connection-level failures. */
   onError?: (msg: string) => void;
   /** Called when the server (or the network) closes the socket. */
   onClose?: () => void;
@@ -59,34 +54,8 @@ export function useSessionSocket(opts: UseSessionSocketOpts) {
     };
     ws.onmessage = (ev) => {
       if (!isCurrent()) return;
-      const h = handlersRef.current;
-      try {
-        const data = JSON.parse(ev.data as string) as WSEvent;
-        switch (data.type) {
-          case "transcript_set":
-            h.onTranscript(data.text);
-            break;
-          case "checklist_delta":
-            h.onChecklist(data.items);
-            break;
-          case "suggestions_set":
-            h.onSuggestions?.(data.suggestions);
-            break;
-          case "log":
-            h.onLog?.({
-              ts: Date.now(),
-              source: data.source,
-              level: data.level,
-              message: data.message,
-            });
-            break;
-          case "error":
-            h.onError?.(data.message);
-            break;
-        }
-      } catch {
-        // non-JSON payloads are not expected from the backend
-      }
+      const event = parseWSEvent(ev.data);
+      if (event) handlersRef.current.onEvent(event);
     };
 
     return () => {
