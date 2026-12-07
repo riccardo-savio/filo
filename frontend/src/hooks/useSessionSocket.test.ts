@@ -11,6 +11,9 @@ class FakeWebSocket {
   onclose: ((ev: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
   onmessage: ((ev: { data: string }) => void) | null = null;
+  serverSend(data: unknown) {
+    this.onmessage?.({ data: JSON.stringify(data) });
+  }
   constructor(public url: string) {
     FakeWebSocket.instances.push(this);
   }
@@ -67,6 +70,27 @@ describe("useSessionSocket", () => {
     expect(FakeWebSocket.instances).toHaveLength(4);
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores the 4001 error event so retries leave no banner", () => {
+    const onEvent = vi.fn();
+    const onError = vi.fn();
+    renderHook(() => useSessionSocket({ sessionId: "s1", onEvent, onError }));
+    act(() => {
+      last().serverSend({
+        type: "error",
+        message: "another session is active",
+      });
+      last().serverClose(4001);
+      vi.advanceTimersByTime(500);
+    });
+    act(() => last().serverSend({ type: "transcript_set", text: "ciao" }));
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(onEvent).toHaveBeenCalledWith({
+      type: "transcript_set",
+      text: "ciao",
+    });
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it("does not retry on other close codes", () => {

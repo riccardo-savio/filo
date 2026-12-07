@@ -14,6 +14,7 @@ interface UseSessionSocketOpts {
 }
 
 const CODE_ANOTHER_ACTIVE = 4001;
+const ANOTHER_ACTIVE_MSG = "another session is active";
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 500;
 
@@ -74,7 +75,13 @@ export function useSessionSocket(opts: UseSessionSocketOpts) {
       ws.onmessage = (ev) => {
         if (!isCurrent()) return;
         const event = parseWSEvent(ev.data);
-        if (event) handlersRef.current.onEvent(event);
+        if (!event) return;
+        // The server sends this just before closing with 4001; the close
+        // code already drives the retry, so the event is not an error.
+        if (event.type === "error" && event.message === ANOTHER_ACTIVE_MSG) {
+          return;
+        }
+        handlersRef.current.onEvent(event);
       };
     };
     connect();

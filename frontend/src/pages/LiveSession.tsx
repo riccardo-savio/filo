@@ -29,7 +29,11 @@ export function LiveSession({ session, onExit }: Props) {
   const { items, suggestions, transcript, logs, error, notes, ended } = live;
   const [source, setSource] = useState<AudioSource>("microphone");
   const [startedAt, setStartedAt] = useState<Date | null>(null);
-  const [socketActive, setSocketActive] = useState(false);
+  // The socket is open for the whole life of an unfinished session; Avvia /
+  // Interrompi only start and stop audio capture.
+  const [socketActive, setSocketActive] = useState(session.ended_at === null);
+  const [connectionLost, setConnectionLost] = useState(false);
+  const [ending, setEnding] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
   const [showChecklistForm, setShowChecklistForm] = useState(false);
   // <Notes> flags blocks added after its first render as "nuovo": mount it
@@ -51,7 +55,7 @@ export function LiveSession({ session, onExit }: Props) {
     sendAudio,
     sendText,
   } = useSessionSocket({
-    sessionId: socketActive ? session.id : null,
+    sessionId: socketActive && !ended ? session.id : null,
     onEvent: (event) => {
       if (event.type === "notes_set") setNotesLoaded(true);
       dispatch({ type: "ws", event, ts: Date.now() });
@@ -96,18 +100,22 @@ export function LiveSession({ session, onExit }: Props) {
 
   async function handleStart() {
     setError(null);
-    setSocketActive(true);
     setStartedAt(new Date());
     if (source === "chrome") speech.start();
     else if (source === "demo") demo.start();
     else await audio.start(source);
   }
 
-  async function handleStop() {
+  function stopCapture() {
     audio.stop();
     speech.stop();
     demo.stop();
     setStartedAt(null);
+  }
+
+  async function handleEnd() {
+    setEnding(true);
+    stopCapture();
     // Let in-flight note edits land before the session is ended (409 after).
     await flushPendingSaves();
     setSocketActive(false);
@@ -116,6 +124,9 @@ export function LiveSession({ session, onExit }: Props) {
       dispatch({ type: "ended" });
     } catch {
       setError("Impossibile terminare la sessione");
+      setSocketActive(true);
+    } finally {
+      setEnding(false);
     }
   }
 
@@ -134,13 +145,18 @@ export function LiveSession({ session, onExit }: Props) {
     await api.rejectSuggestion(session.id, id);
   }
 
-  // Server closed the socket (session ended elsewhere, backend restart):
-  // stop capturing so we don't record into the void.
+  // Unexpected close (network, backend restart): stop capturing so we don't
+  // record into the void. Our own closes never reach here.
   function handleSocketClosed() {
-    audio.stop();
-    speech.stop();
-    demo.stop();
-    setStartedAt(null);
+    stopCapture();
+    setSocketActive(false);
+    setConnectionLost(true);
+  }
+
+  function handleReconnect() {
+    setError(null);
+    setConnectionLost(false);
+    setSocketActive(true);
   }
 
   return (
@@ -151,10 +167,25 @@ export function LiveSession({ session, onExit }: Props) {
         source={source}
         recording={recording}
         ended={ended}
+        ending={ending}
+        offline={connectionLost}
         onSourceChange={setSource}
         onStart={handleStart}
-        onStop={handleStop}
+        onStop={stopCapture}
+        onEnd={() => void handleEnd()}
       />
+      {connectionLost && !ended && (
+        <div className="px-4 py-2 bg-amber-50 text-amber-900 text-sm border-b border-amber-200 flex items-center gap-3">
+          <span>Connessione persa</span>
+          <button
+            type="button"
+            onClick={handleReconnect}
+            className="px-3 py-1 rounded bg-amber-600 text-white hover:bg-amber-700"
+          >
+            Riconnetti
+          </button>
+        </div>
+      )}
       {error && (
         <div className="px-4 py-2 bg-rose-50 text-rose-800 text-sm border-b border-rose-200">
           {error}
@@ -177,9 +208,7 @@ export function LiveSession({ session, onExit }: Props) {
                 onError={setError}
               />
             ) : (
-              <p className="text-sm text-slate-400">
-                Gli appunti appariranno all'avvio della sessione.
-              </p>
+              <p className="text-sm text-slate-400">Caricamento appunti…</p>
             )}
           </div>
         </section>
@@ -199,7 +228,7 @@ export function LiveSession({ session, onExit }: Props) {
               </header>
               <div className="flex-1 overflow-y-auto p-4">
                 <Checklist items={items} />
-                <AddItemForm onAdd={handleAdd} />
+                {!ended && <AddItemForm onAdd={handleAdd} />}
               </div>
             </section>
           ) : (

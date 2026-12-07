@@ -7,9 +7,13 @@ interface Props {
   source: AudioSource;
   recording: boolean;
   ended?: boolean;
+  ending?: boolean;
+  /** Connection lost: capture cannot start. */
+  offline?: boolean;
   onSourceChange: (s: AudioSource) => void;
   onStart: () => void;
   onStop: () => void;
+  onEnd: () => void;
 }
 
 function fmtElapsed(ms: number): string {
@@ -27,9 +31,12 @@ export function SessionControls({
   source,
   recording,
   ended = false,
+  ending = false,
+  offline = false,
   onSourceChange,
   onStart,
   onStop,
+  onEnd,
 }: Props) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -66,22 +73,35 @@ export function SessionControls({
             <option value="demo">Demo (trascrizione simulata)</option>
           </select>
         </label>
-        {recording ? (
-          <button
-            onClick={onStop}
-            className="px-4 py-2 text-sm font-medium rounded bg-rose-600 text-white hover:bg-rose-700"
-          >
-            Interrompi
-          </button>
-        ) : ended ? (
+        {ended ? (
           <span className="text-sm text-slate-500">Sessione terminata</span>
+        ) : ending ? (
+          <span className="text-sm text-slate-500">Terminazione in corso…</span>
         ) : (
-          <button
-            onClick={onStart}
-            className="px-4 py-2 text-sm font-medium rounded bg-slate-900 text-white hover:bg-slate-800"
-          >
-            Avvia
-          </button>
+          <>
+            {recording ? (
+              <button
+                onClick={onStop}
+                className="px-4 py-2 text-sm font-medium rounded bg-slate-200 text-slate-800 hover:bg-slate-300"
+              >
+                Interrompi
+              </button>
+            ) : (
+              <button
+                onClick={onStart}
+                disabled={offline}
+                className="px-4 py-2 text-sm font-medium rounded bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                Avvia
+              </button>
+            )}
+            <button
+              onClick={onEnd}
+              className="px-4 py-2 text-sm font-medium rounded bg-rose-600 text-white hover:bg-rose-700"
+            >
+              Termina riunione
+            </button>
+          </>
         )}
       </div>
     </header>
