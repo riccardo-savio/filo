@@ -1,10 +1,13 @@
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import func
+from sqlalchemy.orm import Session as OrmSession
 
+from app.core.config import settings
 from app.core.db import DbSession
 from app.models.checklist_item import ChecklistItem, ItemState
 from app.models.session import Session as SessionModel
@@ -13,6 +16,12 @@ from app.schemas.checklist import ChecklistItemIn, ChecklistItemOut
 from app.schemas.session import SessionCreate, SessionOut
 from app.schemas.suggestion import SuggestionOut
 from app.schemas.template import TemplateCreate, TemplateOut
+from app.services import item_transitions as transitions
+from app.services.item_transitions import (
+    InvalidTransition,
+    Transition,
+    apply_transition,
+)
 from app.services.session_manager import manager
 
 log = logging.getLogger(__name__)
@@ -162,41 +171,41 @@ async def add_item_live(
     return item
 
 
-@router.post("/items/{item_id}/confirm", response_model=ChecklistItemOut)
-async def confirm_item(item_id: str, db: DbSession) -> ChecklistItem:
+async def _transition_item(
+    db: OrmSession, item_id: str, compute: Callable[[ItemState], Transition]
+) -> ChecklistItem:
     item = db.get(ChecklistItem, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="item not found")
-    if item.state != ItemState.CANDIDATE:
-        raise HTTPException(
-            status_code=409, detail=f"item is {item.state.value}, not candidate"
-        )
-    item.state = ItemState.DISCUSSED
+    try:
+        transition = compute(item.state)
+    except InvalidTransition as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    apply_transition(item, transition)
     db.commit()
     db.refresh(item)
     await _broadcast_live_checklist(item.session_id)
     return item
+
+
+@router.post("/items/{item_id}/confirm", response_model=ChecklistItemOut)
+async def confirm_item(item_id: str, db: DbSession) -> ChecklistItem:
+    return await _transition_item(db, item_id, transitions.confirm)
 
 
 @router.post("/items/{item_id}/reject", response_model=ChecklistItemOut)
 async def reject_item(item_id: str, db: DbSession) -> ChecklistItem:
-    from app.core.config import settings
+    return await _transition_item(
+        db,
+        item_id,
+        lambda state: transitions.reject(state, settings.reject_cooldown_cycles),
+    )
 
-    item = db.get(ChecklistItem, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="item not found")
-    if item.state != ItemState.CANDIDATE:
-        raise HTTPException(
-            status_code=409, detail=f"item is {item.state.value}, not candidate"
-        )
-    item.state = ItemState.OPEN
-    item.evidence = None
-    item.confidence = None
-    item.cooldown_cycles = settings.reject_cooldown_cycles
-    db.commit()
-    db.refresh(item)
-    await _broadcast_live_checklist(item.session_id)
-    return item
+
+@router.post("/items/{item_id}/toggle", response_model=ChecklistItemOut)
+async def toggle_item(item_id: str, db: DbSession) -> ChecklistItem:
+    """Manual toggle between open and discussed (un-discuss is re-eligible)."""
+    return await _transition_item(db, item_id, transitions.toggle)
 
 
 # --------------------------------------------------------------------- suggestions
@@ -283,35 +292,3 @@ async def reject_suggestion(session_id: str, suggestion_id: str) -> None:
     if rt.suggestions.reject(suggestion_id) is None:
         raise HTTPException(status_code=404, detail="suggestion not found")
     await rt.broadcast_suggestions()
-
-
-# --------------------------------------------------------------------- items (more)
-
-
-@router.post("/items/{item_id}/toggle", response_model=ChecklistItemOut)
-async def toggle_item(item_id: str, db: DbSession) -> ChecklistItem:
-    """
-    Manual toggle between open and discussed.
-    - open  -> discussed (user marks done by hand)
-    - discussed -> open (user un-discusses; becomes re-eligible immediately)
-    Candidate state has its own confirm/reject endpoints and is not toggleable.
-    """
-    item = db.get(ChecklistItem, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="item not found")
-    if item.state == ItemState.OPEN:
-        item.state = ItemState.DISCUSSED
-    elif item.state == ItemState.DISCUSSED:
-        item.state = ItemState.OPEN
-        item.evidence = None
-        item.confidence = None
-        item.cooldown_cycles = 0
-    else:
-        raise HTTPException(
-            status_code=409,
-            detail="candidate items must be confirmed or rejected, not toggled",
-        )
-    db.commit()
-    db.refresh(item)
-    await _broadcast_live_checklist(item.session_id)
-    return item
