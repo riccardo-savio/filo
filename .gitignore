@@ -1,0 +1,32 @@
+# Python
+backend/.venv/
+backend/.tool-versions
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Env + local state
+.env
+backend/.env
+frontend/.env
+backend/filo.db
+backend/*.db-journal
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+
+# Editors
+.idea/
+.vscode/
+.DS_Store
+
+# Local tooling / caches
+**/.claude/settings.local.json
+*.egg-info/
+*.tsbuildinfo
+.ruff_cache/
+.mypy_cache/
+coverage/
+.superpowers/
+docs/superpowers/

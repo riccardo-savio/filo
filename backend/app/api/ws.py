@@ -1,0 +1,83 @@
+import json
+import logging
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from app.adapters.llm import GptOssAdapter
+from app.adapters.transcription import VoxtralAdapter
+from app.core.db import SessionLocal
+from app.models.session import Session as SessionModel
+from app.services.session_manager import manager
+from app.services.session_runtime import SessionRuntime
+
+router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+@router.websocket("/ws/sessions/{session_id}")
+async def session_ws(websocket: WebSocket, session_id: str) -> None:
+    # Reject unknown sessions up front.
+    with SessionLocal() as db:
+        sess = db.get(SessionModel, session_id)
+        if sess is None:
+            await websocket.close(code=4004, reason="session not found")
+            return
+        if sess.ended_at is not None:
+            await websocket.close(code=4005, reason="session already ended")
+            return
+
+    await websocket.accept()
+
+    async def send(payload: dict) -> None:
+        try:
+            await websocket.send_json(payload)
+        except Exception:
+            log.warning("ws send failed", exc_info=True)
+
+    runtime = SessionRuntime(
+        session_id=session_id,
+        transcription=VoxtralAdapter(),
+        llm=GptOssAdapter(),
+        send=send,
+    )
+
+    attached = await manager.attach(runtime)
+    if not attached:
+        await websocket.send_json(
+            {"type": "error", "message": "another session is active"}
+        )
+        await websocket.close(code=4001, reason="another session is active")
+        return
+
+    await runtime.start()
+
+    try:
+        while True:
+            msg = await websocket.receive()
+            msg_type = msg.get("type")
+            if msg_type == "websocket.disconnect":
+                break
+            # Binary frames are audio clips for Voxtral. Text frames are JSON
+            # messages; `transcript_text` carries a phrase already recognised
+            # by the browser (Chrome Web Speech API), so Voxtral is skipped.
+            if (payload := msg.get("bytes")) is not None:
+                await runtime.ingest_audio(payload, "audio/webm")
+            elif (raw := msg.get("text")) is not None:
+                try:
+                    data = json.loads(raw)
+                except json.JSONDecodeError:
+                    log.warning("ignoring non-JSON text frame")
+                    continue
+                if (
+                    isinstance(data, dict)
+                    and data.get("type") == "transcript_text"
+                    and isinstance(data.get("text"), str)
+                ):
+                    await runtime.ingest_text(data["text"])
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        log.exception("ws loop crashed")
+    finally:
+        await runtime.stop()
+        await manager.detach(runtime)

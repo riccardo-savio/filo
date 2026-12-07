@@ -1,0 +1,42 @@
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import sessions as sessions_api
+from app.api import ws as ws_api
+from app.core.config import settings
+from app.core.db import init_db
+from app.core.logging import configure_logging
+from app.seeds.templates import seed_default_templates
+
+log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    configure_logging()
+    init_db()
+    seed_default_templates()
+    log.info("filo backend ready")
+    yield
+
+
+app = FastAPI(title="filo", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(sessions_api.router, prefix="/api")
+app.include_router(ws_api.router)
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
