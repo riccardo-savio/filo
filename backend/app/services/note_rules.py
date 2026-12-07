@@ -11,7 +11,6 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field, replace
-from typing import Literal
 
 from app.models.note import Author
 from app.schemas.llm import (
@@ -83,15 +82,11 @@ class NoteChanges:
 
 
 def normalize(text: str) -> str:
-    """Casefold, strip accents, collapse whitespace, trim punctuation."""
+    """Casefold, strip accents, turn punctuation into spaces, collapse whitespace."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
-    collapsed = re.sub(r"\s+", " ", stripped).strip()
-    return re.sub(r"^[^\w]+|[^\w]+$", "", collapsed)
-
-
-def delete_action(block: BlockState) -> Literal["tombstone", "remove"]:
-    return "tombstone" if block.author == Author.LLM else "remove"
+    spaced = re.sub(r"[^\w\s]+", " ", stripped)
+    return re.sub(r"\s+", " ", spaced).strip()
 
 
 def resolve_llm_ops(
@@ -110,7 +105,11 @@ def resolve_llm_ops(
         )
     # LLM-side section name -> resolved section id or NewSection.ref
     refs: dict[str, str] = {}
-    seen_texts: set[str] = {normalize(b.text) for b in state.blocks}
+    added_texts: set[str] = set()
+
+    def seen_texts() -> set[str]:
+        # Every remaining block, live or tombstoned, plus blocks added so far.
+        return {normalize(b.text) for b in blocks.values()} | added_texts
 
     def block_id(alias: str) -> str:
         return aliases.get(alias, alias)
@@ -146,14 +145,14 @@ def resolve_llm_ops(
                 changes.dropped.append(f"add_block: unknown section {op.section!r}")
                 continue
             key = normalize(op.text)
-            if key in seen_texts:
+            if not key or key in seen_texts():
                 changes.dropped.append(
-                    f"add_block: duplicate or previously deleted text {op.text!r}"
+                    f"add_block: empty, duplicate or deleted text {op.text!r}"
                 )
                 continue
             order = next_block_order.get(target, 0)
             next_block_order[target] = order + 1
-            seen_texts.add(key)
+            added_texts.add(key)
             changes.new_blocks.append(
                 NewBlock(section=target, text=op.text, order=order)
             )
@@ -166,16 +165,17 @@ def resolve_llm_ops(
                 )
                 continue
             key = normalize(op.text)
+            if not key:
+                changes.dropped.append(f"update_block: {op.block!r} text is empty")
+                continue
             if key == normalize(block.text):
                 changes.dropped.append(f"update_block: {op.block!r} text unchanged")
                 continue
-            if key in seen_texts:
+            if key in seen_texts():
                 changes.dropped.append(
                     f"update_block: {op.block!r} text duplicates another block"
                 )
                 continue
-            seen_texts.discard(normalize(block.text))
-            seen_texts.add(key)
             blocks[bid] = replace(block, text=op.text)
             changes.updates.append(TextUpdate(block_id=bid, text=op.text))
         elif isinstance(op, DeleteBlockOp):

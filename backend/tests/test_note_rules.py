@@ -15,7 +15,6 @@ from app.services.note_rules import (
     NotesState,
     SectionState,
     TextUpdate,
-    delete_action,
     normalize,
     resolve_llm_ops,
 )
@@ -114,10 +113,40 @@ def test_update_after_delete_in_same_batch_is_dropped() -> None:
     assert len(changes.dropped) == 1
 
 
-def test_delete_action() -> None:
-    assert delete_action(L) == "tombstone"
-    assert delete_action(U) == "remove"
-
-
 def test_normalize() -> None:
-    assert normalize("  Perché,  così! ") == "perche, cosi"
+    assert normalize("  Perché,  così! ") == "perche cosi"
+
+
+def test_normalize_ignores_internal_punctuation() -> None:
+    assert normalize("Go-live a marzo.") == normalize("go live, a  marzo")
+
+
+def test_tombstone_blocks_text_differing_in_punctuation() -> None:
+    ops: list[NoteOp] = [
+        AddBlockOp(op="add_block", section="s1", text="go live, a marzo")
+    ]
+    changes = resolve_llm_ops(state(D), ops, ALIASES)
+    assert changes.empty()
+    assert len(changes.dropped) == 1
+
+
+def test_text_that_normalizes_to_empty_is_dropped() -> None:
+    ops: list[NoteOp] = [
+        AddBlockOp(op="add_block", section="s1", text="..."),
+        UpdateBlockOp(op="update_block", block="b1", text="?!"),
+    ]
+    changes = resolve_llm_ops(state(L), ops, ALIASES)
+    assert changes.empty()
+    assert len(changes.dropped) == 2
+
+
+def test_tombstone_text_stays_blocked_after_twin_block_is_updated() -> None:
+    twin = BlockState("L", "S", "go-live a marzo", 0, Author.LLM, False)
+    ops: list[NoteOp] = [
+        UpdateBlockOp(op="update_block", block="b1", text="Altro."),
+        AddBlockOp(op="add_block", section="s1", text="Go-live a marzo."),
+    ]
+    changes = resolve_llm_ops(state(twin, D), ops, ALIASES)
+    assert changes.updates == [TextUpdate("L", "Altro.")]
+    assert changes.new_blocks == []
+    assert len(changes.dropped) == 1
