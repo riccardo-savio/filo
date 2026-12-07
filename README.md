@@ -41,7 +41,7 @@ its own, and items the classifier is unsure about wait for you to confirm.
 
 ```
 Browser (React + Vite + TS)
-  ├─ audio source: mic / tab (3 s WebM/Opus clips, 2 s overlap)
+  ├─ audio source: mic / tab (10 s WebM/Opus clips every 8 s, 2 s overlap)
   │               or Chrome speech recognition / scripted demo (text)
   └─ WebSocket ──▶ FastAPI backend
                     │
