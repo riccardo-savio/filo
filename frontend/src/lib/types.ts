@@ -58,5 +58,6 @@ export type WSEvent =
   | { type: "error"; message: string };
 
 // "chrome": microphone transcribed by Chrome's own speech recognition
-// instead of Voxtral.
-export type AudioSource = "microphone" | "tab" | "chrome";
+// instead of the backend transcription service.
+// "demo": a scripted transcript (no microphone), see lib/demoScript.ts.
+export type AudioSource = "microphone" | "tab" | "chrome" | "demo";

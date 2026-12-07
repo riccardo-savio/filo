@@ -7,6 +7,7 @@ import { Suggestions } from "../components/Suggestions";
 import { Transcript } from "../components/Transcript";
 import { useAudioCapture } from "../hooks/useAudioCapture";
 import { useBrowserSpeech } from "../hooks/useBrowserSpeech";
+import { useDemoTranscript } from "../hooks/useDemoTranscript";
 import { useSessionSocket } from "../hooks/useSessionSocket";
 import { api } from "../lib/api";
 import type {
@@ -88,19 +89,23 @@ export function LiveSession({ session, onExit }: Props) {
     onError: (err) => setError(err.message),
   });
 
-  const recording = audio.recording || speech.recording;
+  const demo = useDemoTranscript({ onText: sendText });
+
+  const recording = audio.recording || speech.recording || demo.recording;
 
   async function handleStart() {
     setError(null);
     setSocketActive(true);
     setStartedAt(new Date());
     if (source === "chrome") speech.start();
+    else if (source === "demo") demo.start();
     else await audio.start(source);
   }
 
   async function handleStop() {
     audio.stop();
     speech.stop();
+    demo.stop();
     setSocketActive(false);
     setStartedAt(null);
     try {
@@ -130,6 +135,7 @@ export function LiveSession({ session, onExit }: Props) {
   function handleSocketClosed() {
     audio.stop();
     speech.stop();
+    demo.stop();
     setStartedAt(null);
   }
 
