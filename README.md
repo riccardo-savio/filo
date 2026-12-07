@@ -78,16 +78,21 @@ item makes it eligible again immediately.
 
 ### Live notes
 
-Next to the checklist, a notes editor holds sections and text blocks that the
-`notes` cycle writes as the meeting goes on. You can edit, add, move and
-delete anything; notes are stored in their own tables (`note_sections`,
-`note_blocks`), each with an `author` (`llm` or `user`). The LLM only ever
-adds sections, appends blocks and edits or deletes **its own** blocks. Any edit
-of yours turns a block into a user-owned one that the LLM no longer touches,
-and every block you delete leaves a tombstone, so the LLM can never write that
-line again (matching ignores punctuation, case and accents). Ownership is
-re-checked inside the write transaction, so an edit made while an LLM call is
-in flight always wins.
+The notes editor is the main panel of the live view (checklist and
+suggestions sit beside it): it holds sections and text blocks that the `notes`
+cycle writes as the meeting goes on. You can add and rename sections, and add,
+edit, move and delete blocks; notes are stored in their own tables
+(`note_sections`, `note_blocks`), each with an `author` (`llm` or `user`). The
+LLM only ever adds sections, appends blocks and edits or deletes **its own**
+blocks. Any edit of yours turns a block into a user-owned one that the LLM no
+longer touches, and every block you delete leaves a tombstone, so the LLM can
+never write that line again (matching ignores punctuation, case and accents).
+Editing a block's text also tombstones the old wording, so the LLM cannot add
+back the line you rewrote. A renamed section remembers its previous titles, so
+the LLM adds into it instead of recreating the old one. Every notes write, and
+ending the session, holds one process-wide lock from the moment ownership is
+re-checked until commit, so an edit made while an LLM call is in flight always
+wins and nothing the LLM writes lands after the session ended.
 
 ### Session lifecycle
 
@@ -98,8 +103,10 @@ stays open. The setup page lists these under **Riunioni in pausa**, and
 **Riprendi** reconnects: the saved transcript is reloaded as history, kept
 outside every LLM window so old speech isn't treated as new. A session ends
 only through **Termina riunione** (`POST /api/sessions/{id}/end`), which stops
-its runtime and closes the socket with code 4005. In the live view, **Avvia**
-and **Interrompi** only control audio capture, and a lost connection shows
+its runtime and closes the socket with code 4005; connecting to an
+already-ended session is refused with 4005 too, and the live view then turns
+read-only. In the live view, **Avvia** (enabled once the socket is open) and
+**Interrompi** only control audio capture, and a lost connection shows
 **Connessione persa** with a **Riconnetti** button.
 
 ### Model servers
@@ -203,6 +210,7 @@ backend/app/
     suggestions.py         in-memory pool of suggested topics
     note_rules.py          pure ownership rules for LLM note edits
     notes_store.py         notes DB access, ownership re-checked per write
+    notes_lock.py          one lock serialising notes writes and session end
     checklist_store.py     DB helpers shared by API and runtime
   seeds/templates.py       default checklist templates
 
