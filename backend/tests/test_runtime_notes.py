@@ -36,6 +36,10 @@ async def _until(predicate: Any, timeout: float = 2.0) -> None:
 def _fast(monkeypatch: pytest.MonkeyPatch, min_new_words: int = 1) -> None:
     monkeypatch.setattr(settings, "notes_period_s", 0.01)
     monkeypatch.setattr(settings, "notes_min_new_words", min_new_words)
+    # Keep the other LLM cycles out of these tests.
+    for name in ("classifier", "corrector", "extractor"):
+        monkeypatch.setattr(settings, f"{name}_min_new_words", 10_000)
+    monkeypatch.setattr(settings, "dev_log_to_ws", True)
 
 
 def _notes_sets(outbox: Outbox) -> list[dict[str, Any]]:
@@ -132,8 +136,15 @@ async def test_user_edit_during_inflight_call_wins(
             notes_store.patch_block, block_id, BlockPatch(text="mio")
         )
         llm.gate.set()
-        await _until(lambda: runtime._last_notes_words == runtime.buffer.total_words)
-        await asyncio.sleep(0.05)
+        # Positive evidence that apply_llm_ops ran and rejected the op.
+        await _until(
+            lambda: any(
+                m["type"] == "log"
+                and m["source"] == "notes"
+                and "dropped 1" in m["message"]
+                for m in outbox.sent
+            )
+        )
     finally:
         await runtime.stop()
 
