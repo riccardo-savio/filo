@@ -62,7 +62,8 @@ def _classify(user_prompt: str) -> dict[str, Any]:
         score = len(matched) / len(keywords)
         if score < CANDIDATE_SCORE:
             continue
-        evidence = next((s for s in sentences if _stems(s) & matched), None)
+        # The sentence covering most of the matched keywords (first on ties).
+        evidence = max(sentences, key=lambda s: len(_stems(s) & matched))
         touched.append(
             {
                 "item_id": item_id,

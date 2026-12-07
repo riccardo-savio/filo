@@ -111,3 +111,21 @@ def test_factory_picks_adapter_from_settings(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(settings, "llm_provider", "openai")
     assert isinstance(make_llm_adapter(), OpenAIChatAdapter)
+
+
+async def test_evidence_is_the_sentence_with_most_keywords() -> None:
+    resp = await _classify(
+        [
+            (
+                "i1",
+                "Proposta di valore",
+                "Come la nostra offerta risponde ai pain points",
+            )
+        ],
+        "Sono pain point comuni. La proposta di valore e l'offerta sono chiare.",
+    )
+
+    assert resp is not None
+    assert resp["touched_items"][0]["evidence"] == (
+        "La proposta di valore e l'offerta sono chiare."
+    )
