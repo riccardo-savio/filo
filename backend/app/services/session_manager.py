@@ -6,6 +6,7 @@ connection is refused while one is active. The manager also exposes the
 live runtime to REST handlers (so that manual toggles emit a checklist
 broadcast immediately).
 """
+
 from __future__ import annotations
 
 import asyncio

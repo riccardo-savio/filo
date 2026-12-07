@@ -4,6 +4,7 @@ Seed the database with a default Italian template on first run.
 Idempotent — if the template already exists (by name), it is left alone so
 local tweaks aren't clobbered across restarts.
 """
+
 import logging
 import uuid
 

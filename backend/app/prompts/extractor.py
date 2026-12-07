@@ -12,6 +12,7 @@ Each extractor cycle does TWO things in one call:
      "high" | "medium" | "low". The backend drops "low" outright — surface
      only topics the model believes are genuinely discussed.
 """
+
 import json
 
 
@@ -59,7 +60,7 @@ FEW_SHOT_EXAMPLES: list[dict[str, str]] = [
     {
         "role": "user",
         "content": (
-            "CURRENT CHECKLIST:\n- \"Budget\"\n\n"
+            'CURRENT CHECKLIST:\n- "Budget"\n\n'
             "ACTIVE SUGGESTIONS: []\n\n"
             "ALREADY-REJECTED: []\n\n"
             "TRANSCRIPT:\n"
@@ -75,7 +76,7 @@ FEW_SHOT_EXAMPLES: list[dict[str, str]] = [
     {
         "role": "user",
         "content": (
-            "CURRENT CHECKLIST:\n- \"Budget\"\n\n"
+            'CURRENT CHECKLIST:\n- "Budget"\n\n'
             "ACTIVE SUGGESTIONS: []\n\n"
             "ALREADY-REJECTED: []\n\n"
             "TRANSCRIPT:\n"
@@ -107,11 +108,11 @@ FEW_SHOT_EXAMPLES: list[dict[str, str]] = [
     {
         "role": "user",
         "content": (
-            "CURRENT CHECKLIST:\n- \"Budget\"\n- \"Compliance e data residency\"\n\n"
+            'CURRENT CHECKLIST:\n- "Budget"\n- "Compliance e data residency"\n\n'
             "ACTIVE SUGGESTIONS: [\n"
-            "  {\"id\": \"s1\", \"title\": \"Vincoli compliance\", "
-            "\"description\": \"Vincoli GDPR sul trattamento dei dati.\", "
-            "\"evidence\": \"team legale ha vincoli precisi: GDPR\"}\n"
+            '  {"id": "s1", "title": "Vincoli compliance", '
+            '"description": "Vincoli GDPR sul trattamento dei dati.", '
+            '"evidence": "team legale ha vincoli precisi: GDPR"}\n'
             "]\n\n"
             "ALREADY-REJECTED: []\n\n"
             "TRANSCRIPT:\n"
@@ -121,9 +122,7 @@ FEW_SHOT_EXAMPLES: list[dict[str, str]] = [
     },
     {
         "role": "assistant",
-        "content": json.dumps(
-            {"obsolete": ["s1"], "new": []}, ensure_ascii=False
-        ),
+        "content": json.dumps({"obsolete": ["s1"], "new": []}, ensure_ascii=False),
     },
 ]
 

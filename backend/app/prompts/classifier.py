@@ -8,6 +8,7 @@ The model picks a categorical `level` per touched item:
 No numeric confidence: categorical choices align with what LLMs can do
 reliably and map 1:1 to the UI state machine.
 """
+
 import json
 from dataclasses import dataclass
 

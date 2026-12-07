@@ -29,7 +29,9 @@ def create_session(
     payload: SessionCreate, db: OrmSession = Depends(get_db)
 ) -> SessionModel:
     if not payload.items:
-        raise HTTPException(status_code=400, detail="session must have at least one item")
+        raise HTTPException(
+            status_code=400, detail="session must have at least one item"
+        )
     session_id = str(uuid.uuid4())
     sess = SessionModel(id=session_id, title=payload.title)
     for idx, it in enumerate(payload.items):
@@ -50,11 +52,7 @@ def create_session(
 
 @router.get("/sessions", response_model=list[SessionOut])
 def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionModel]:
-    return (
-        db.query(SessionModel)
-        .order_by(SessionModel.created_at.desc())
-        .all()
-    )
+    return db.query(SessionModel).order_by(SessionModel.created_at.desc()).all()
 
 
 @router.get("/sessions/{session_id}", response_model=SessionOut)
@@ -249,9 +247,7 @@ async def accept_suggestion(
     """
     rt = manager.current_for(session_id)
     if rt is None:
-        raise HTTPException(
-            status_code=409, detail="session is not active"
-        )
+        raise HTTPException(status_code=409, detail="session is not active")
     sugg = rt.suggestions.pop(suggestion_id)
     if sugg is None:
         raise HTTPException(status_code=404, detail="suggestion not found")
@@ -288,9 +284,7 @@ async def accept_suggestion(
 async def reject_suggestion(session_id: str, suggestion_id: str) -> None:
     rt = manager.current_for(session_id)
     if rt is None:
-        raise HTTPException(
-            status_code=409, detail="session is not active"
-        )
+        raise HTTPException(status_code=409, detail="session is not active")
     if rt.suggestions.reject(suggestion_id) is None:
         raise HTTPException(status_code=404, detail="suggestion not found")
     await rt.broadcast_suggestions()

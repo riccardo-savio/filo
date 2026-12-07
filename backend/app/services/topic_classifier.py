@@ -15,6 +15,7 @@ The LLM picks a categorical `level` per flagged item: either "discussed"
 (auto-mark) or "candidate" (needs user confirmation). No numeric
 thresholds — categorical choices align with what LLMs do reliably.
 """
+
 from __future__ import annotations
 
 import logging

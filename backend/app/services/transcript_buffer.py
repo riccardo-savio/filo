@@ -114,7 +114,9 @@ class TranscriptBuffer:
         return max(0, self._total_words - marker)
 
 
-def _strip_overlap(tail: str, incoming: str, min_overlap: int = 10, max_overlap: int = 200) -> str:
+def _strip_overlap(
+    tail: str, incoming: str, min_overlap: int = 10, max_overlap: int = 200
+) -> str:
     """
     Remove from `incoming` a prefix that duplicates the tail of `tail`.
 

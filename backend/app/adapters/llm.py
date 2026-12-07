@@ -10,7 +10,9 @@ log = logging.getLogger(__name__)
 
 
 class LLMAdapter(Protocol):
-    async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None: ...
+    async def chat_json(
+        self, messages: list[dict[str, Any]]
+    ) -> dict[str, Any] | None: ...
     async def aclose(self) -> None: ...
 
 
@@ -49,9 +51,7 @@ class GptOssAdapter:
             timeout=timeout if timeout is not None else settings.llm_timeout_s,
         )
 
-    async def chat_json(
-        self, messages: list[dict[str, Any]]
-    ) -> dict[str, Any] | None:
+    async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
         body: dict[str, Any] = {
             "model": self._model,
             "messages": messages,

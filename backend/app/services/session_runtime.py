@@ -8,6 +8,7 @@ PoC simplifications:
 - DB is the source of truth for checklist state. Transcript stays in memory
   until the session ends, then is flushed to the session row.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -129,7 +130,8 @@ class SessionRuntime:
         self.buffer.append(text)
         added = self.buffer.total_words - before_words
         await self._dev_log(
-            "audio", f"chunk +{added} words (raw {len(text)} chars, deduped {len(text.split()) - added} dup words)"
+            "audio",
+            f"chunk +{added} words (raw {len(text)} chars, deduped {len(text.split()) - added} dup words)",
         )
         await self._broadcast_transcript()
 
@@ -171,7 +173,9 @@ class SessionRuntime:
             if updates:
                 await self._apply_and_broadcast(updates)
             self._last_classifier_words = self.buffer.total_words
-            await self._dev_log("classifier", "no open items eligible; ticked cooldowns")
+            await self._dev_log(
+                "classifier", "no open items eligible; ticked cooldowns"
+            )
             return
 
         # Short aliases (i1, i2, ...) instead of UUIDs: small local models
@@ -302,7 +306,9 @@ class SessionRuntime:
         messages = corrector_prompt.build_messages(snapshot_raw)
         resp = await self.llm.chat_json(messages)
         if resp is None:
-            await self._dev_log("corrector", "LLM call failed/invalid JSON", level="warn")
+            await self._dev_log(
+                "corrector", "LLM call failed/invalid JSON", level="warn"
+            )
             self._last_corrector_words = self.buffer.total_words
             return
 
@@ -352,9 +358,7 @@ class SessionRuntime:
         if new_words < settings.extractor_min_new_words:
             return
 
-        window = self.buffer.classifier_window_text(
-            seconds=settings.extractor_window_s
-        )
+        window = self.buffer.classifier_window_text(seconds=settings.extractor_window_s)
         with _db_session() as db:
             rows = (
                 db.query(ChecklistItem)
@@ -469,9 +473,7 @@ class SessionRuntime:
 
     # ------------------------------------------------------------------ dev log
 
-    async def _dev_log(
-        self, source: str, message: str, level: str = "info"
-    ) -> None:
+    async def _dev_log(self, source: str, message: str, level: str = "info") -> None:
         log_fn = getattr(log, level if level != "warn" else "warning", log.info)
         log_fn("[%s] %s", source, message)
         if settings.dev_log_to_ws:

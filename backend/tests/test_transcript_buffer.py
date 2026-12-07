@@ -1,4 +1,5 @@
 """Unit tests for the overlap dedup + correction splicing in TranscriptBuffer."""
+
 from app.services.transcript_buffer import TranscriptBuffer
 
 
@@ -13,9 +14,7 @@ def test_overlap_is_stripped_on_append() -> None:
     b = TranscriptBuffer()
     b.append("oggi parliamo del budget per quest anno")
     b.append("budget per quest anno e vogliamo allocare")
-    assert b.raw_text == (
-        "oggi parliamo del budget per quest anno e vogliamo allocare"
-    )
+    assert b.raw_text == ("oggi parliamo del budget per quest anno e vogliamo allocare")
 
 
 def test_overlap_is_case_insensitive() -> None:
