@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { AddItemForm } from "../components/AddItemForm";
 import { Checklist } from "../components/Checklist";
 import { DevLog } from "../components/DevLog";
@@ -55,6 +55,7 @@ export function LiveSession({ session, onExit }: Props) {
     onSuggestions: setSuggestions,
     onLog: appendLog,
     onError: setError,
+    onClose: handleSocketClosed,
   });
 
   const onChunk = useCallback(
@@ -124,13 +125,13 @@ export function LiveSession({ session, onExit }: Props) {
     await api.rejectSuggestion(session.id, id);
   }
 
-  useEffect(() => {
-    if (wsState === "closed" && recording) {
-      audio.stop();
-      speech.stop();
-      setStartedAt(null);
-    }
-  }, [wsState, recording, audio, speech]);
+  // Server closed the socket (session ended elsewhere, backend restart):
+  // stop capturing so we don't record into the void.
+  function handleSocketClosed() {
+    audio.stop();
+    speech.stop();
+    setStartedAt(null);
+  }
 
   return (
     <div className="h-screen overflow-hidden flex flex-col bg-slate-100">

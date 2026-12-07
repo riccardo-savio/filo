@@ -29,14 +29,14 @@ export function SessionControls({
   onStart,
   onStop,
 }: Props) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!recording) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [recording]);
 
-  const elapsed = startedAt ? now - startedAt.getTime() : 0;
+  const elapsed = startedAt ? Math.max(0, now - startedAt.getTime()) : 0;
 
   return (
     <header className="flex items-center justify-between gap-4 p-4 border-b border-slate-200 bg-white">

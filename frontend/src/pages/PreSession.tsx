@@ -26,17 +26,18 @@ export function PreSession({ onSessionCreated }: Props) {
       .catch((e) => setError(String(e)));
   }, []);
 
-  useEffect(() => {
-    if (selectedTemplateId === null) {
+  function selectTemplate(id: string | null) {
+    setSelectedTemplateId(id);
+    if (id === null) {
       setItems([{ title: "", description: "" }]);
       return;
     }
-    const t = templates.find((x) => x.id === selectedTemplateId);
+    const t = templates.find((x) => x.id === id);
     if (t) {
       setTitle(t.name);
       setItems(t.items.map((i) => ({ ...i })));
     }
-  }, [selectedTemplateId, templates]);
+  }
 
   function updateItem(i: number, patch: Partial<ChecklistItemIn>) {
     setItems((prev) =>
@@ -84,7 +85,7 @@ export function PreSession({ onSessionCreated }: Props) {
         <TemplatePicker
           templates={templates}
           selectedId={selectedTemplateId}
-          onSelect={setSelectedTemplateId}
+          onSelect={selectTemplate}
         />
       </aside>
       <section className="flex flex-col gap-4">
