@@ -21,7 +21,7 @@ class TranscriptBuffer:
     """
     Holds the session transcript in two layers:
 
-    - `raw_text` grows forever as Voxtral chunks arrive. Each append goes
+    - `raw_text` grows forever as transcribed chunks arrive. Each append goes
       through `_strip_overlap` so characters shared between the current
       tail and the incoming chunk (from the client's clip overlap) don't
       end up duplicated.
@@ -122,7 +122,7 @@ def _strip_overlap(
     """
     Remove from `incoming` a prefix that duplicates the tail of `tail`.
 
-    Client clips overlap by ~2s, so Voxtral will transcribe the same words
+    Client clips overlap by ~2s, so the transcription service will see the same words
     twice at the join. We strip the longest case-insensitive prefix of
     `incoming` that equals a suffix of `tail`, capped at `max_overlap`
     characters and ignored below `min_overlap` (prevents spurious matches

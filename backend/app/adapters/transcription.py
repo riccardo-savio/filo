@@ -13,9 +13,9 @@ class TranscriptionAdapter(Protocol):
     async def aclose(self) -> None: ...
 
 
-class VoxtralAdapter:
+class OpenAITranscriptionAdapter:
     """
-    OpenAI-compatible transcription client for Voxtral Mini 3B.
+    OpenAI-compatible transcription client (default model: Voxtral Mini 3B).
 
     The base URL is expected to include the API version prefix
     (e.g. ``https://api.openai.com/v1``), matching the convention used by
@@ -26,8 +26,8 @@ class VoxtralAdapter:
       - language: "it"
       - response_format: "json" (OpenAI default)
 
-    Response: { "text": "..." } per OpenAI's Whisper contract.
-    Exact shape TBD — all HTTP is isolated here so it can be swapped.
+    Response: { "text": "..." } per OpenAI's Whisper contract. All HTTP is
+    isolated here, so a server with a different contract only touches this file.
     """
 
     def __init__(

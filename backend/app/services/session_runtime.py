@@ -31,7 +31,6 @@ from app.prompts import corrector as corrector_prompt
 from app.prompts import extractor as extractor_prompt
 from app.prompts.classifier import OpenItemForPrompt, build_messages
 from app.schemas.llm import parse_corrector, parse_extractor
-from app.schemas.suggestion import SuggestionOut
 from app.services.checklist_store import (
     apply_updates,
     serialize_items,
@@ -85,12 +84,24 @@ class SessionRuntime:
 
     async def start(self) -> None:
         log.info("session %s runtime starting", self.session_id)
-        await self._broadcast_checklist()
+        await self.broadcast_checklist()
         await self._broadcast_transcript()
         await self.broadcast_suggestions()
-        self._classifier_task = asyncio.create_task(self._classifier_loop())
-        self._corrector_task = asyncio.create_task(self._corrector_loop())
-        self._extractor_task = asyncio.create_task(self._extractor_loop())
+        self._classifier_task = asyncio.create_task(
+            self._periodic(
+                "classifier", settings.classifier_period_s, self._run_classifier_cycle
+            )
+        )
+        self._corrector_task = asyncio.create_task(
+            self._periodic(
+                "corrector", settings.corrector_period_s, self._run_corrector_cycle
+            )
+        )
+        self._extractor_task = asyncio.create_task(
+            self._periodic(
+                "extractor", settings.extractor_period_s, self._run_extractor_cycle
+            )
+        )
 
     async def stop(self) -> None:
         log.info("session %s runtime stopping", self.session_id)
@@ -114,6 +125,25 @@ class SessionRuntime:
         await self.transcription.aclose()
         await self.llm.aclose()
 
+    async def _periodic(
+        self, name: str, period: float, cycle: Callable[[], Awaitable[None]]
+    ) -> None:
+        """Run ``cycle`` every ``period`` seconds until the runtime stops.
+
+        A failing cycle is logged and the loop carries on: one bad LLM call
+        must not end the session's tracking.
+        """
+        while not self._stopped.is_set():
+            try:
+                await asyncio.wait_for(self._stopped.wait(), timeout=period)
+                return
+            except TimeoutError:
+                pass
+            try:
+                await cycle()
+            except Exception:
+                log.exception("%s cycle failed", name)
+
     # ------------------------------------------------------------------ audio
 
     async def ingest_audio(self, data: bytes, mime_type: str) -> None:
@@ -123,7 +153,7 @@ class SessionRuntime:
         await self.ingest_text(text)
 
     async def ingest_text(self, text: str) -> None:
-        """Append already-transcribed text: Voxtral output, or phrases the
+        """Append already-transcribed text: transcription output, or phrases the
         browser recognised itself (Chrome Web Speech API)."""
         if not text or not text.strip():
             return
@@ -138,22 +168,6 @@ class SessionRuntime:
         await self._broadcast_transcript()
 
     # ------------------------------------------------------------------ classifier
-
-    async def _classifier_loop(self) -> None:
-        period = settings.classifier_period_s
-        try:
-            while not self._stopped.is_set():
-                try:
-                    await asyncio.wait_for(self._stopped.wait(), timeout=period)
-                    return
-                except TimeoutError:
-                    pass
-                try:
-                    await self._run_classifier_cycle()
-                except Exception:
-                    log.exception("classifier cycle failed")
-        except asyncio.CancelledError:
-            raise
 
     async def _run_classifier_cycle(self) -> None:
         new_words = self.buffer.new_words_since(self._last_classifier_words)
@@ -227,9 +241,9 @@ class SessionRuntime:
     async def _apply_and_broadcast(self, updates: list[ItemUpdate]) -> None:
         with _db_session() as db:
             apply_updates(db, updates)
-        await self._broadcast_checklist()
+        await self.broadcast_checklist()
 
-    async def _broadcast_checklist(self) -> None:
+    async def broadcast_checklist(self) -> None:
         with _db_session() as db:
             payload = serialize_items(db, self.session_id)
         await self.send({"type": "checklist_delta", "items": payload})
@@ -238,22 +252,6 @@ class SessionRuntime:
         await self.send({"type": "transcript_set", "text": self.buffer.display_text})
 
     # ------------------------------------------------------------------ corrector
-
-    async def _corrector_loop(self) -> None:
-        period = settings.corrector_period_s
-        try:
-            while not self._stopped.is_set():
-                try:
-                    await asyncio.wait_for(self._stopped.wait(), timeout=period)
-                    return
-                except TimeoutError:
-                    pass
-                try:
-                    await self._run_corrector_cycle()
-                except Exception:
-                    log.exception("corrector cycle failed")
-        except asyncio.CancelledError:
-            raise
 
     async def _run_corrector_cycle(self) -> None:
         new_words = self.buffer.new_words_since(self._last_corrector_words)
@@ -296,22 +294,6 @@ class SessionRuntime:
         self._last_corrector_words = self.buffer.total_words
 
     # ------------------------------------------------------------------ extractor
-
-    async def _extractor_loop(self) -> None:
-        period = settings.extractor_period_s
-        try:
-            while not self._stopped.is_set():
-                try:
-                    await asyncio.wait_for(self._stopped.wait(), timeout=period)
-                    return
-                except TimeoutError:
-                    pass
-                try:
-                    await self._run_extractor_cycle()
-                except Exception:
-                    log.exception("extractor cycle failed")
-        except asyncio.CancelledError:
-            raise
 
     async def _run_extractor_cycle(self) -> None:
         new_words = self.buffer.new_words_since(self._last_extractor_words)
@@ -384,17 +366,7 @@ class SessionRuntime:
             await self.broadcast_suggestions()
 
     async def broadcast_suggestions(self) -> None:
-        items = [
-            SuggestionOut(
-                id=s.id,
-                title=s.title,
-                description=s.description,
-                rationale=s.rationale,
-                evidence=s.evidence,
-                confidence=s.confidence,
-            ).model_dump(mode="json")
-            for s in self.suggestions.active()
-        ]
+        items = [s.to_out().model_dump(mode="json") for s in self.suggestions.active()]
         await self.send({"type": "suggestions_set", "suggestions": items})
 
     # ------------------------------------------------------------------ dev log

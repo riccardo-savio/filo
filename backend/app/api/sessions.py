@@ -126,7 +126,7 @@ def delete_template(template_id: str, db: DbSession) -> None:
 async def _broadcast_live_checklist(session_id: str) -> None:
     rt = manager.current_for(session_id)
     if rt is not None:
-        await rt._broadcast_checklist()
+        await rt.broadcast_checklist()
 
 
 @router.post("/sessions/{session_id}/items", response_model=ChecklistItemOut)
@@ -215,17 +215,7 @@ def list_suggestions(session_id: str) -> list[SuggestionOut]:
     if rt is None:
         # Session is not live → no suggestions; empty list is fine.
         return []
-    return [
-        SuggestionOut(
-            id=s.id,
-            title=s.title,
-            description=s.description,
-            rationale=s.rationale,
-            evidence=s.evidence,
-            confidence=s.confidence,
-        )
-        for s in rt.suggestions.active()
-    ]
+    return [s.to_out() for s in rt.suggestions.active()]
 
 
 @router.post(

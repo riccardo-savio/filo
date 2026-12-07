@@ -4,8 +4,8 @@ from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.adapters.llm import GptOssAdapter
-from app.adapters.transcription import VoxtralAdapter
+from app.adapters.llm import OpenAIChatAdapter
+from app.adapters.transcription import OpenAITranscriptionAdapter
 from app.core.db import SessionLocal
 from app.models.session import Session as SessionModel
 from app.services.session_manager import manager
@@ -37,8 +37,8 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
 
     runtime = SessionRuntime(
         session_id=session_id,
-        transcription=VoxtralAdapter(),
-        llm=GptOssAdapter(),
+        transcription=OpenAITranscriptionAdapter(),
+        llm=OpenAIChatAdapter(),
         send=send,
     )
 
@@ -58,9 +58,9 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
             msg_type = msg.get("type")
             if msg_type == "websocket.disconnect":
                 break
-            # Binary frames are audio clips for Voxtral. Text frames are JSON
+            # Binary frames are audio clips to transcribe. Text frames are JSON
             # messages; `transcript_text` carries a phrase already recognised
-            # by the browser (Chrome Web Speech API), so Voxtral is skipped.
+            # by the browser (Chrome Web Speech API), so transcription is skipped.
             if (payload := msg.get("bytes")) is not None:
                 await runtime.ingest_audio(payload, "audio/webm")
             elif (raw := msg.get("text")) is not None:
