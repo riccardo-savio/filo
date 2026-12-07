@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { AddItemForm } from "../components/AddItemForm";
 import { Checklist } from "../components/Checklist";
 import { DevLog } from "../components/DevLog";
@@ -44,13 +44,18 @@ export function LiveSession({ session, onExit }: Props) {
     });
   }, []);
 
-  const { state: wsState, sendAudio, sendText } = useSessionSocket({
+  const {
+    state: wsState,
+    sendAudio,
+    sendText,
+  } = useSessionSocket({
     sessionId: socketActive ? session.id : null,
     onTranscript: setTranscript,
     onChecklist: setItems,
     onSuggestions: setSuggestions,
     onLog: appendLog,
     onError: setError,
+    onClose: handleSocketClosed,
   });
 
   const onChunk = useCallback(
@@ -120,13 +125,13 @@ export function LiveSession({ session, onExit }: Props) {
     await api.rejectSuggestion(session.id, id);
   }
 
-  useEffect(() => {
-    if (wsState === "closed" && recording) {
-      audio.stop();
-      speech.stop();
-      setStartedAt(null);
-    }
-  }, [wsState, recording, audio, speech]);
+  // Server closed the socket (session ended elsewhere, backend restart):
+  // stop capturing so we don't record into the void.
+  function handleSocketClosed() {
+    audio.stop();
+    speech.stop();
+    setStartedAt(null);
+  }
 
   return (
     <div className="h-screen overflow-hidden flex flex-col bg-slate-100">
@@ -152,7 +157,8 @@ export function LiveSession({ session, onExit }: Props) {
               Checklist
             </h2>
             <span className="text-xs text-slate-400 tabular-nums">
-              {items.filter((i) => i.state === "discussed").length}/{items.length} discussi
+              {items.filter((i) => i.state === "discussed").length}/
+              {items.length} discussi
             </span>
           </header>
           <div className="flex-1 overflow-y-auto p-4">

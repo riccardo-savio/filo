@@ -14,46 +14,66 @@ interface UseSessionSocketOpts {
   onSuggestions?: (suggestions: Suggestion[]) => void;
   onLog?: (entry: DevLogEntry) => void;
   onError?: (msg: string) => void;
+  /** Called when the server (or the network) closes the socket. */
+  onClose?: () => void;
 }
 
 export type ConnState = "idle" | "connecting" | "open" | "closed";
 
-export function useSessionSocket({
-  sessionId,
-  onTranscript,
-  onChecklist,
-  onSuggestions,
-  onLog,
-  onError,
-}: UseSessionSocketOpts) {
-  const [state, setState] = useState<ConnState>("idle");
+interface SocketStatus {
+  sessionId: string;
+  state: "open" | "closed";
+}
+
+export function useSessionSocket(opts: UseSessionSocketOpts) {
+  const { sessionId } = opts;
+  const [status, setStatus] = useState<SocketStatus | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
+
+  // Latest callbacks, so the socket effect only depends on `sessionId`.
+  const handlersRef = useRef(opts);
+  useEffect(() => {
+    handlersRef.current = opts;
+  });
 
   useEffect(() => {
     if (!sessionId) return;
-    setState("connecting");
     const ws = new WebSocket(wsUrl(sessionId));
     ws.binaryType = "arraybuffer";
     socketRef.current = ws;
+    // Events from a socket we already replaced or closed are ignored.
+    const isCurrent = () => socketRef.current === ws;
 
-    ws.onopen = () => setState("open");
-    ws.onclose = () => setState("closed");
-    ws.onerror = () => onError?.("connessione WebSocket fallita");
+    ws.onopen = () => {
+      if (isCurrent()) setStatus({ sessionId, state: "open" });
+    };
+    ws.onclose = () => {
+      if (!isCurrent()) return;
+      setStatus({ sessionId, state: "closed" });
+      handlersRef.current.onClose?.();
+    };
+    ws.onerror = () => {
+      if (isCurrent()) {
+        handlersRef.current.onError?.("connessione WebSocket fallita");
+      }
+    };
     ws.onmessage = (ev) => {
+      if (!isCurrent()) return;
+      const h = handlersRef.current;
       try {
         const data = JSON.parse(ev.data as string) as WSEvent;
         switch (data.type) {
           case "transcript_set":
-            onTranscript(data.text);
+            h.onTranscript(data.text);
             break;
           case "checklist_delta":
-            onChecklist(data.items);
+            h.onChecklist(data.items);
             break;
           case "suggestions_set":
-            onSuggestions?.(data.suggestions);
+            h.onSuggestions?.(data.suggestions);
             break;
           case "log":
-            onLog?.({
+            h.onLog?.({
               ts: Date.now(),
               source: data.source,
               level: data.level,
@@ -61,7 +81,7 @@ export function useSessionSocket({
             });
             break;
           case "error":
-            onError?.(data.message);
+            h.onError?.(data.message);
             break;
         }
       } catch {
@@ -70,11 +90,15 @@ export function useSessionSocket({
     };
 
     return () => {
-      ws.close();
       socketRef.current = null;
+      ws.close();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
+
+  let state: ConnState = "idle";
+  if (sessionId) {
+    state = status?.sessionId === sessionId ? status.state : "connecting";
+  }
 
   const sendAudio = useCallback(async (blob: Blob) => {
     const ws = socketRef.current;

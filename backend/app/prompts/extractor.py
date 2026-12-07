@@ -12,8 +12,9 @@ Each extractor cycle does TWO things in one call:
      "high" | "medium" | "low". The backend drops "low" outright — surface
      only topics the model believes are genuinely discussed.
 """
-import json
 
+import json
+from typing import Any
 
 SYSTEM_PROMPT = """You maintain a small set of SUGGESTED checklist topics for a participant in a live Italian business meeting. Both your NEW suggestions and your decisions to mark earlier ones OBSOLETE must be explicitly grounded in the transcript.
 
@@ -59,7 +60,7 @@ FEW_SHOT_EXAMPLES: list[dict[str, str]] = [
     {
         "role": "user",
         "content": (
-            "CURRENT CHECKLIST:\n- \"Budget\"\n\n"
+            'CURRENT CHECKLIST:\n- "Budget"\n\n'
             "ACTIVE SUGGESTIONS: []\n\n"
             "ALREADY-REJECTED: []\n\n"
             "TRANSCRIPT:\n"
@@ -75,7 +76,7 @@ FEW_SHOT_EXAMPLES: list[dict[str, str]] = [
     {
         "role": "user",
         "content": (
-            "CURRENT CHECKLIST:\n- \"Budget\"\n\n"
+            'CURRENT CHECKLIST:\n- "Budget"\n\n'
             "ACTIVE SUGGESTIONS: []\n\n"
             "ALREADY-REJECTED: []\n\n"
             "TRANSCRIPT:\n"
@@ -107,11 +108,11 @@ FEW_SHOT_EXAMPLES: list[dict[str, str]] = [
     {
         "role": "user",
         "content": (
-            "CURRENT CHECKLIST:\n- \"Budget\"\n- \"Compliance e data residency\"\n\n"
+            'CURRENT CHECKLIST:\n- "Budget"\n- "Compliance e data residency"\n\n'
             "ACTIVE SUGGESTIONS: [\n"
-            "  {\"id\": \"s1\", \"title\": \"Vincoli compliance\", "
-            "\"description\": \"Vincoli GDPR sul trattamento dei dati.\", "
-            "\"evidence\": \"team legale ha vincoli precisi: GDPR\"}\n"
+            '  {"id": "s1", "title": "Vincoli compliance", '
+            '"description": "Vincoli GDPR sul trattamento dei dati.", '
+            '"evidence": "team legale ha vincoli precisi: GDPR"}\n'
             "]\n\n"
             "ALREADY-REJECTED: []\n\n"
             "TRANSCRIPT:\n"
@@ -121,9 +122,7 @@ FEW_SHOT_EXAMPLES: list[dict[str, str]] = [
     },
     {
         "role": "assistant",
-        "content": json.dumps(
-            {"obsolete": ["s1"], "new": []}, ensure_ascii=False
-        ),
+        "content": json.dumps({"obsolete": ["s1"], "new": []}, ensure_ascii=False),
     },
 ]
 
@@ -132,7 +131,7 @@ def _format_existing(titles: list[str]) -> str:
     return "\n".join(f'- "{t}"' for t in titles) if titles else "(empty)"
 
 
-def _format_active(active: list[dict]) -> str:
+def _format_active(active: list[dict[str, Any]]) -> str:
     if not active:
         return "[]"
     return json.dumps(active, ensure_ascii=False, indent=2)
@@ -140,7 +139,7 @@ def _format_active(active: list[dict]) -> str:
 
 def build_messages(
     existing_titles: list[str],
-    active_suggestions: list[dict],
+    active_suggestions: list[dict[str, Any]],
     rejected_norms: list[str],
     transcript_window: str,
 ) -> list[dict[str, str]]:

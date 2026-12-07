@@ -5,6 +5,7 @@ The classifier contract: the LLM returns one entry per touched open item,
 each with `item_id`, categorical `level` ("discussed" | "candidate"), and
 an optional verbatim `evidence` quote. No numeric thresholds.
 """
+
 from app.models.checklist_item import ItemState
 from app.services.topic_classifier import (
     ClassifierRules,
@@ -42,13 +43,10 @@ def _find(updates: list[ItemUpdate], item_id: str) -> ItemUpdate | None:
 # Level mapping
 # ---------------------------------------------------------------------------
 
+
 def test_level_discussed_marks_discussed() -> None:
     items = [_snap("a")]
-    resp = {
-        "touched_items": [
-            {"item_id": "a", "level": "discussed", "evidence": "x"}
-        ]
-    }
+    resp = {"touched_items": [{"item_id": "a", "level": "discussed", "evidence": "x"}]}
     u = _find(_rules().apply_response(items, resp), "a")
     assert u is not None
     assert u.state == ItemState.DISCUSSED
@@ -57,11 +55,7 @@ def test_level_discussed_marks_discussed() -> None:
 
 def test_level_candidate_marks_candidate() -> None:
     items = [_snap("a")]
-    resp = {
-        "touched_items": [
-            {"item_id": "a", "level": "candidate", "evidence": "y"}
-        ]
-    }
+    resp = {"touched_items": [{"item_id": "a", "level": "candidate", "evidence": "y"}]}
     u = _find(_rules().apply_response(items, resp), "a")
     assert u is not None
     assert u.state == ItemState.CANDIDATE
@@ -93,19 +87,16 @@ def test_missing_evidence_still_applies() -> None:
 # Never re-flag
 # ---------------------------------------------------------------------------
 
+
 def test_discussed_item_never_reflagged() -> None:
     items = [_snap("a", state=ItemState.DISCUSSED)]
-    resp = {
-        "touched_items": [{"item_id": "a", "level": "discussed", "evidence": "x"}]
-    }
+    resp = {"touched_items": [{"item_id": "a", "level": "discussed", "evidence": "x"}]}
     assert _find(_rules().apply_response(items, resp), "a") is None
 
 
 def test_candidate_item_never_reflagged() -> None:
     items = [_snap("a", state=ItemState.CANDIDATE)]
-    resp = {
-        "touched_items": [{"item_id": "a", "level": "discussed", "evidence": "x"}]
-    }
+    resp = {"touched_items": [{"item_id": "a", "level": "discussed", "evidence": "x"}]}
     assert _find(_rules().apply_response(items, resp), "a") is None
 
 
@@ -113,11 +104,10 @@ def test_candidate_item_never_reflagged() -> None:
 # Cooldown
 # ---------------------------------------------------------------------------
 
+
 def test_cooldown_item_not_flagged_and_decrements() -> None:
     items = [_snap("a", state=ItemState.OPEN, cooldown=2)]
-    resp = {
-        "touched_items": [{"item_id": "a", "level": "discussed", "evidence": "x"}]
-    }
+    resp = {"touched_items": [{"item_id": "a", "level": "discussed", "evidence": "x"}]}
     u = _find(_rules().apply_response(items, resp), "a")
     assert u is not None
     assert u.cooldown_cycles == 1
@@ -140,6 +130,7 @@ def test_no_cooldown_update_when_zero() -> None:
 # ---------------------------------------------------------------------------
 # Eligibility helpers used to build the prompt
 # ---------------------------------------------------------------------------
+
 
 def test_eligible_items_excludes_nonopen_and_cooldown() -> None:
     items = [
@@ -165,6 +156,7 @@ def test_already_covered_titles_includes_candidate_and_discussed() -> None:
 # ---------------------------------------------------------------------------
 # Malformed / hostile LLM output
 # ---------------------------------------------------------------------------
+
 
 def test_malformed_response_is_noop() -> None:
     items = [_snap("a")]

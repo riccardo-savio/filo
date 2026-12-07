@@ -8,6 +8,7 @@ re-push them. The extractor may also *expire* a suggestion if the
 conversation moved on — that removes it silently without entering the
 rejected set (the user never decided on it).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -35,15 +36,13 @@ class SuggestionStore:
     _by_id: dict[str, Suggestion] = field(default_factory=dict)
     _rejected_norms: set[str] = field(default_factory=set)
 
-    def list(self) -> list[Suggestion]:
+    def active(self) -> list[Suggestion]:
         return list(self._by_id.values())
 
     def rejected_norms(self) -> list[str]:
         return sorted(self._rejected_norms)
 
-    def merge(
-        self, incoming: list[Suggestion], existing_item_titles: list[str]
-    ) -> int:
+    def merge(self, incoming: list[Suggestion], existing_item_titles: list[str]) -> int:
         """Add `incoming` suggestions that aren't duplicates. Returns added count."""
         current = {normalize_title(s.title) for s in self._by_id.values()}
         existing = {normalize_title(t) for t in existing_item_titles}

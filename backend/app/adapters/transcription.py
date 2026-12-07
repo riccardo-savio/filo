@@ -65,9 +65,7 @@ class VoxtralAdapter:
             # Surface the server's error body — OpenAI-compatible gateways
             # encode the actual reason (wrong schema, unsupported model,
             # invalid audio) here, not in the HTTP status line.
-            log.warning(
-                "transcription HTTP %s: %s", resp.status_code, resp.text[:500]
-            )
+            log.warning("transcription HTTP %s: %s", resp.status_code, resp.text[:500])
             return ""
         try:
             payload = resp.json()

@@ -1,9 +1,15 @@
-from datetime import datetime, timezone
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
+
+if TYPE_CHECKING:
+    from app.models.checklist_item import ChecklistItem
 
 
 class Session(Base):
@@ -13,7 +19,7 @@ class Session(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
         nullable=False,
     )
     ended_at: Mapped[datetime | None] = mapped_column(
@@ -21,7 +27,7 @@ class Session(Base):
     )
     transcript: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
-    items: Mapped[list["ChecklistItem"]] = relationship(  # noqa: F821
+    items: Mapped[list[ChecklistItem]] = relationship(
         "ChecklistItem",
         back_populates="session",
         cascade="all, delete-orphan",

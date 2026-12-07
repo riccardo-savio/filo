@@ -60,9 +60,7 @@ contract can be adapted in one place.
 
 ```bash
 cd backend
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+uv sync --extra dev       # or: python3.11 -m venv .venv && pip install -e ".[dev]"
 cp .env.example .env      # edit as needed
 ```
 
@@ -83,8 +81,7 @@ In two terminals:
 ```bash
 # terminal 1
 cd backend
-source .venv/bin/activate
-uvicorn app.main:app --reload --port 8000
+uv run uvicorn app.main:app --reload --port 8000
 ```
 
 ```bash
@@ -99,13 +96,22 @@ and start speaking Italian — transcript and checklist updates appear live.
 
 ---
 
-## Tests
+## Tests and checks
 
 ```bash
 cd backend
-source .venv/bin/activate
-pytest
+uv run pytest             # tests
+uv run ruff check .       # lint
+uv run ruff format .      # format
+uv run mypy               # strict type-check
+
+cd frontend
+npm run lint              # ESLint
+npm run format            # Prettier
+npm run build             # type-check + bundle
 ```
+
+CI runs all of the above on every push and pull request.
 
 The suite focuses on `ClassifierRules`: confidence thresholds, cooldown
 decrement, already-covered items never re-flagged, malformed LLM output is

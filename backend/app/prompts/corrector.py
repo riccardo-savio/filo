@@ -6,8 +6,8 @@ punctuation, minor homophone errors) WITHOUT paraphrasing, summarizing, or
 translating. Output JSON so it travels through the same adapter as the
 classifier.
 """
-import json
 
+import json
 
 SYSTEM_PROMPT = """You are a transcript cleaner for a live Italian business meeting.
 

@@ -8,13 +8,16 @@ Filo is a **PoC** real-time meeting topic tracker. Browser captures meeting audi
 
 ## Commands
 
-Backend (from `backend/`, with `.venv` activated):
+Backend (from `backend/`, managed with `uv`):
 
 ```bash
-uvicorn app.main:app --reload --port 8000   # run dev server
-pytest                                       # run all tests
-pytest tests/test_classifier_rules.py        # run a single test file
-pytest -k cooldown                           # run tests matching a pattern
+uv sync --extra dev                                 # install deps
+uv run uvicorn app.main:app --reload --port 8000   # run dev server
+uv run pytest                                       # run all tests
+uv run pytest tests/test_classifier_rules.py        # run a single test file
+uv run pytest -k cooldown                           # run tests matching a pattern
+uv run ruff check . && uv run ruff format .         # lint + format
+uv run mypy                                         # strict type-check of app/
 ```
 
 Frontend (from `frontend/`):
@@ -22,9 +25,11 @@ Frontend (from `frontend/`):
 ```bash
 npm run dev      # Vite dev server on :5173, proxies /api and /ws to :8000
 npm run build    # tsc -b && vite build  (also serves as type-check)
+npm run lint     # ESLint (flat config, typescript-eslint + react-hooks)
+npm run format   # Prettier
 ```
 
-There is no configured linter/formatter for either side.
+CI (`.github/workflows/ci.yml`) runs lint, format check, type-check and tests for both sides; `main` requires it green.
 
 ## Architecture — what's load-bearing
 
