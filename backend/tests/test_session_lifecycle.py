@@ -1,6 +1,7 @@
 """Session lifecycle: disconnect pauses, reconnect resumes, /end is final."""
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable
 
@@ -11,6 +12,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import settings
 from app.models.session import Session as SessionModel
+from app.services import checklist_store, session_runtime
 from app.services.session_manager import manager
 from app.services.session_runtime import SessionRuntime
 from tests.fakes import FakeLLM, FakeTranscription, Outbox
@@ -150,3 +152,64 @@ def test_ended_session_refuses_ws_with_4005(client: TestClient) -> None:
         ws.receive_json()
 
     assert exc.value.code == 4005
+
+
+async def test_resumed_history_is_outside_the_llm_windows(
+    db: Session,
+    session_with_items: Callable[[int], str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "classifier_period_s", 0.01)
+    monkeypatch.setattr(settings, "classifier_min_new_words", 1)
+    session_id = session_with_items(1)
+    row = db.get(SessionModel, session_id)
+    assert row is not None
+    row.transcript = "vecchia storia del progetto"
+    db.commit()
+    llm = FakeLLM()
+    runtime = _runtime(session_id, llm, Outbox())
+
+    await runtime.start()
+    await runtime.ingest_text("budget nuovo")
+    await asyncio.sleep(0.1)
+    await runtime.stop()
+
+    assert llm.calls
+    user_message = llm.calls[0][-1]["content"]
+    assert "budget nuovo" in user_message
+    assert "vecchia storia" not in user_message
+    assert runtime.buffer.display_text == "vecchia storia del progetto budget nuovo"
+
+
+async def test_stop_during_start_keeps_saved_transcript_and_starts_nothing(
+    db: Session,
+    session_with_items: Callable[[int], str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id = session_with_items(1)
+    row = db.get(SessionModel, session_id)
+    assert row is not None
+    row.transcript = "testo salvato"
+    db.commit()
+
+    gate = threading.Event()
+    real_load = checklist_store.load_transcript
+
+    def slow_load(sid: str) -> str:
+        gate.wait(2)
+        return real_load(sid)
+
+    monkeypatch.setattr(session_runtime, "load_transcript", slow_load)
+    runtime = _runtime(session_id, FakeLLM(), Outbox())
+
+    starting = asyncio.create_task(runtime.start())
+    await asyncio.sleep(0.02)
+    stopping = asyncio.create_task(runtime.stop())
+    await asyncio.sleep(0.02)
+    gate.set()
+    await asyncio.gather(starting, stopping)
+
+    db.refresh(row)
+    assert row.transcript == "testo salvato"
+    assert runtime._audio_task is None
+    assert runtime._classifier_task is None

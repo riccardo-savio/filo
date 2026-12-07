@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -80,6 +81,9 @@ class SessionRuntime:
         self._stopped = asyncio.Event()
         self._stop_lock = asyncio.Lock()
         self._stop_done = False
+        # True once the saved transcript has been preloaded; until then the
+        # buffer must not be persisted (it would wipe the saved text).
+        self._loaded = False
 
     @property
     def stopped(self) -> bool:
@@ -96,14 +100,18 @@ class SessionRuntime:
         if saved.strip():
             # Resuming: the saved text is history, not new speech, so it must
             # not trigger any periodic cycle by itself.
-            self.buffer.append(saved)
+            self.buffer.append(saved, now=time.monotonic() - self._history_age())
             total = self.buffer.total_words
             self._last_classifier_words = total
             self._last_corrector_words = total
             self._last_extractor_words = total
+        self._loaded = True
         await self.broadcast_checklist()
         await self._broadcast_transcript()
         await self.broadcast_suggestions()
+        if self._stopped.is_set():
+            # stop() ran while we were starting (e.g. POST /end): start no tasks.
+            return
         self._audio_task = asyncio.create_task(self._audio_worker())
         self._classifier_task = asyncio.create_task(
             self._periodic(
@@ -120,6 +128,13 @@ class SessionRuntime:
                 "extractor", settings.extractor_period_s, self._run_extractor_cycle
             )
         )
+
+    def _history_age(self) -> float:
+        """Age that puts preloaded history outside every LLM window.
+
+        Extend the max() when a cycle gains its own window setting.
+        """
+        return max(self.buffer.window_seconds, settings.extractor_window_s) + 1
 
     async def stop(self) -> None:
         """Pause the session: stop the loops and save the transcript.
@@ -142,9 +157,10 @@ class SessionRuntime:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
-            await asyncio.to_thread(
-                pause_session, self.session_id, self.buffer.display_text
-            )
+            if self._loaded:
+                await asyncio.to_thread(
+                    pause_session, self.session_id, self.buffer.display_text
+                )
             await self.transcription.aclose()
             await self.llm.aclose()
             self._stop_done = True
