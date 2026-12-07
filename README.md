@@ -4,8 +4,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Keep a meeting on track without taking notes.** Filo listens to an Italian
-meeting, transcribes it live and ticks topics off your checklist as they come
-up, so you can see at a glance what's still left to cover.
+meeting, transcribes it live, ticks topics off your checklist as they come
+up and keeps a set of editable live notes, so you can see at a glance what's
+still left to cover.
 
 ![Filo following a scripted sales call](docs/assets/demo.gif)
 
@@ -50,8 +51,9 @@ Browser (React + Vite + TS)
                     ├─ periodic LLM cycles (asyncio tasks)
                     │    ├─ classifier  — which open topics were discussed?
                     │    ├─ corrector   — polish the transcript tail
-                    │    └─ extractor   — suggest topics that aren't on the list
-                    └─ WebSocket push: transcript, checklist, suggestions
+                    │    ├─ extractor   — suggest topics that aren't on the list
+                    │    └─ notes       — write and update the live notes
+                    └─ WebSocket push: transcript, checklist, suggestions, notes
 ```
 
 A cycle is skipped when too few new words arrived since the last one, so a
@@ -73,6 +75,32 @@ user moves an item out of `candidate`: confirming marks it discussed,
 rejecting sends it back to `open` with a cooldown (`REJECT_COOLDOWN_CYCLES`)
 during which the classifier may not flag it again. Re-opening a discussed
 item makes it eligible again immediately.
+
+### Live notes
+
+Next to the checklist, a notes editor holds sections and text blocks that the
+`notes` cycle writes as the meeting goes on. You can edit, add, move and
+delete anything; notes are stored in their own tables (`note_sections`,
+`note_blocks`), each with an `author` (`llm` or `user`). The LLM only ever
+adds sections, appends blocks and edits or deletes **its own** blocks. Any edit
+of yours turns a block into a user-owned one that the LLM no longer touches,
+and every block you delete leaves a tombstone, so the LLM can never write that
+line again (matching ignores punctuation, case and accents). Ownership is
+re-checked inside the write transaction, so an edit made while an LLM call is
+in flight always wins.
+
+### Session lifecycle
+
+The checklist is optional: a session can be created with no items and still
+gets transcript and notes. Closing the browser tab or losing the connection
+**pauses** the session: the transcript and notes are saved and the session
+stays open. The setup page lists these under **Riunioni in pausa**, and
+**Riprendi** reconnects: the saved transcript is reloaded as history, kept
+outside every LLM window so old speech isn't treated as new. A session ends
+only through **Termina riunione** (`POST /api/sessions/{id}/end`), which stops
+its runtime and closes the socket with code 4005. In the live view, **Avvia**
+and **Interrompi** only control audio capture, and a lost connection shows
+**Connessione persa** with a **Riconnetti** button.
 
 ### Model servers
 
@@ -115,6 +143,9 @@ LM Studio, Ollama and OpenAI.
 | `EXTRACTOR_PERIOD_S`       | `30`                       | Seconds between topic-suggestion cycles                         |
 | `EXTRACTOR_WINDOW_S`       | `120`                      | Transcript window (seconds) the extractor sees                  |
 | `EXTRACTOR_MIN_NEW_WORDS`  | `40`                       | Skip an extractor cycle below this many new words               |
+| `NOTES_PERIOD_S`           | `20`                       | Seconds between live-notes cycles                               |
+| `NOTES_WINDOW_S`           | `120`                      | Transcript window (seconds) the notes writer sees               |
+| `NOTES_MIN_NEW_WORDS`      | `30`                       | Skip a notes cycle below this many new words                    |
 | `DEV_LOG_TO_WS`            | `true`                     | Stream internal events to the UI's dev log pane                 |
 | `DATABASE_URL`             | `sqlite:///./filo.db`      | SQLAlchemy URL                                                  |
 | `CORS_ORIGINS`             | `http://localhost:5173`    | Comma-separated allowed origins                                 |
@@ -145,6 +176,7 @@ CI runs all of the above on every push and pull request.
 
 The backend tests cover the classifier state machine, the manual item
 transitions, tolerant parsing of LLM output, the transcript buffer, the
+note ownership rules and notes store, the session pause/resume lifecycle, the
 runtime's audio queue and timer loops, the mock LLM, and the REST and
 WebSocket endpoints against a throwaway SQLite database. They never call a
 real model: external services are replaced by in-memory fakes.
@@ -154,13 +186,14 @@ real model: external services are replaced by in-memory fakes.
 ```
 backend/app/
   main.py                  FastAPI app, CORS, lifespan (DB init + seeds)
-  api/sessions.py          REST: sessions, templates, item actions, suggestions
+  api/sessions.py          REST: sessions (+ /end), templates, item actions, suggestions
+  api/notes.py             REST: live-notes sections and blocks
   api/ws.py                WebSocket: audio / text in, live updates out
   adapters/                OpenAI-compatible transcription + chat clients,
                            deterministic mock LLM, provider factory
   core/                    settings, SQLAlchemy engine, logging
   models/, schemas/        ORM models and Pydantic DTOs (schemas/llm.py: LLM output)
-  prompts/                 classifier, corrector and extractor prompts
+  prompts/                 classifier, corrector, extractor and notes prompts
   services/
     topic_classifier.py    ClassifierRules: pure state machine over LLM output
     item_transitions.py    confirm / reject / toggle rules
@@ -168,12 +201,14 @@ backend/app/
     session_manager.py     single-active-session registry
     transcript_buffer.py   overlap-deduped transcript + sliding windows
     suggestions.py         in-memory pool of suggested topics
+    note_rules.py          pure ownership rules for LLM note edits
+    notes_store.py         notes DB access, ownership re-checked per write
     checklist_store.py     DB helpers shared by API and runtime
   seeds/templates.py       default checklist templates
 
 frontend/src/
   pages/                   PreSession (setup), LiveSession (live view)
-  components/              Checklist, Suggestions, Transcript, controls, dev log
+  components/              Checklist, Notes, Suggestions, Transcript, controls, dev log
   hooks/                   audio capture, Chrome speech, demo script, WebSocket
   state/liveSession.ts     reducer for server-driven live state
   lib/                     REST client, WS event parsing, types, demo script
