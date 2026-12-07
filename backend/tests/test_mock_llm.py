@@ -129,3 +129,19 @@ async def test_evidence_is_the_sentence_with_most_keywords() -> None:
     assert resp["touched_items"][0]["evidence"] == (
         "La proposta di valore e l'offerta sono chiare."
     )
+
+
+async def test_evidence_prefers_sentences_naming_the_title() -> None:
+    resp = await _classify(
+        [
+            (
+                "i1",
+                "Proposta di valore",
+                "Come la nostra offerta risponde ai pain points",
+            )
+        ],
+        "Sono pain point comuni. La proposta di valore è chiara.",
+    )
+
+    assert resp is not None
+    assert resp["touched_items"][0]["evidence"] == "La proposta di valore è chiara."
