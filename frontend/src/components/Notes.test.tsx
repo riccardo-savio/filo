@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -135,5 +135,80 @@ describe("Notes", () => {
     );
 
     expect(screen.getByText("tua")).toBeTruthy();
+  });
+});
+
+const MIME = "application/x-filo-note";
+const two = (): NoteSection[] => [
+  {
+    id: "s1",
+    title: "A",
+    author: "user",
+    order: 0,
+    blocks: [
+      { id: "b1", text: "uno", author: "user", order: 0 },
+      { id: "b2", text: "due", author: "user", order: 1 },
+    ],
+  },
+];
+
+describe("Notes drag and drop", () => {
+  it("ignores a drop that carries no drag of ours", () => {
+    render(<Notes sessionId="x" sections={two()} readOnly={false} />);
+    const row = screen.getByDisplayValue("due").closest("li")!;
+
+    fireEvent.drop(row, { dataTransfer: { types: ["text/plain"] } });
+
+    expect(api.patchBlock).not.toHaveBeenCalled();
+  });
+
+  it("ignores a drop after the drag was cancelled", () => {
+    render(<Notes sessionId="x" sections={two()} readOnly={false} />);
+    const rows = screen.getAllByRole("listitem");
+    const dt = { setData: vi.fn(), types: [MIME] };
+
+    fireEvent.dragStart(rows[1], { dataTransfer: dt });
+    fireEvent.dragEnd(rows[1], { dataTransfer: dt });
+    fireEvent.drop(rows[0], { dataTransfer: dt });
+
+    expect(api.patchBlock).not.toHaveBeenCalled();
+  });
+
+  it("moves a block with a real drag", () => {
+    render(<Notes sessionId="x" sections={two()} readOnly={false} />);
+    const rows = screen.getAllByRole("listitem");
+    const dt = { setData: vi.fn(), types: [MIME] };
+
+    fireEvent.dragStart(rows[1], { dataTransfer: dt });
+    fireEvent.drop(rows[0], { dataTransfer: dt });
+
+    expect(api.patchBlock).toHaveBeenCalledWith("b2", {
+      section_id: "s1",
+      index: 0,
+    });
+  });
+});
+
+describe("Notes errors", () => {
+  it("reports a failed save and marks the row unsaved", async () => {
+    vi.mocked(api.patchBlock).mockRejectedValueOnce(new Error("boom"));
+    const onError = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Notes
+        sessionId="x"
+        sections={sections()}
+        readOnly={false}
+        onError={onError}
+      />,
+    );
+
+    const input = screen.getByDisplayValue("Primo");
+    await user.type(input, "!");
+    await user.tab();
+
+    expect(onError).toHaveBeenCalledWith("Salvataggio appunti non riuscito");
+    expect(await screen.findByText("non salvato")).toBeTruthy();
+    expect(screen.getByDisplayValue("Primo!")).toBeTruthy();
   });
 });

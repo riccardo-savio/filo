@@ -48,3 +48,10 @@ describe("dropTarget", () => {
     expect(dropTarget(sections, "a", "a", "s1")).toBeNull();
   });
 });
+
+describe("dropTarget no-op moves", () => {
+  it("returns null when the block would stay at its index", () => {
+    expect(dropTarget(sections, "a", "b", "s1")).toBeNull();
+    expect(dropTarget(sections, "c", null, "s1")).toBeNull();
+  });
+});
