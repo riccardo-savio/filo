@@ -26,17 +26,19 @@ from app.adapters.llm import LLMAdapter
 from app.adapters.transcription import TranscriptionAdapter
 from app.core.config import settings
 from app.core.db import SessionLocal
-from app.models.checklist_item import ChecklistItem
 from app.models.session import Session as SessionModel
 from app.prompts import corrector as corrector_prompt
 from app.prompts import extractor as extractor_prompt
 from app.prompts.classifier import OpenItemForPrompt, build_messages
-from app.schemas.checklist import ChecklistItemOut
-from app.schemas.suggestion import SuggestionOut
+from app.schemas.llm import parse_corrector, parse_extractor
+from app.services.checklist_store import (
+    apply_updates,
+    serialize_items,
+    snapshot_items,
+)
 from app.services.suggestions import Suggestion, SuggestionStore
 from app.services.topic_classifier import (
     ClassifierRules,
-    ItemSnapshot,
     ItemUpdate,
 )
 from app.services.transcript_buffer import TranscriptBuffer
@@ -82,12 +84,24 @@ class SessionRuntime:
 
     async def start(self) -> None:
         log.info("session %s runtime starting", self.session_id)
-        await self._broadcast_checklist()
+        await self.broadcast_checklist()
         await self._broadcast_transcript()
         await self.broadcast_suggestions()
-        self._classifier_task = asyncio.create_task(self._classifier_loop())
-        self._corrector_task = asyncio.create_task(self._corrector_loop())
-        self._extractor_task = asyncio.create_task(self._extractor_loop())
+        self._classifier_task = asyncio.create_task(
+            self._periodic(
+                "classifier", settings.classifier_period_s, self._run_classifier_cycle
+            )
+        )
+        self._corrector_task = asyncio.create_task(
+            self._periodic(
+                "corrector", settings.corrector_period_s, self._run_corrector_cycle
+            )
+        )
+        self._extractor_task = asyncio.create_task(
+            self._periodic(
+                "extractor", settings.extractor_period_s, self._run_extractor_cycle
+            )
+        )
 
     async def stop(self) -> None:
         log.info("session %s runtime stopping", self.session_id)
@@ -111,6 +125,25 @@ class SessionRuntime:
         await self.transcription.aclose()
         await self.llm.aclose()
 
+    async def _periodic(
+        self, name: str, period: float, cycle: Callable[[], Awaitable[None]]
+    ) -> None:
+        """Run ``cycle`` every ``period`` seconds until the runtime stops.
+
+        A failing cycle is logged and the loop carries on: one bad LLM call
+        must not end the session's tracking.
+        """
+        while not self._stopped.is_set():
+            try:
+                await asyncio.wait_for(self._stopped.wait(), timeout=period)
+                return
+            except TimeoutError:
+                pass
+            try:
+                await cycle()
+            except Exception:
+                log.exception("%s cycle failed", name)
+
     # ------------------------------------------------------------------ audio
 
     async def ingest_audio(self, data: bytes, mime_type: str) -> None:
@@ -120,7 +153,7 @@ class SessionRuntime:
         await self.ingest_text(text)
 
     async def ingest_text(self, text: str) -> None:
-        """Append already-transcribed text: Voxtral output, or phrases the
+        """Append already-transcribed text: transcription output, or phrases the
         browser recognised itself (Chrome Web Speech API)."""
         if not text or not text.strip():
             return
@@ -136,22 +169,6 @@ class SessionRuntime:
 
     # ------------------------------------------------------------------ classifier
 
-    async def _classifier_loop(self) -> None:
-        period = settings.classifier_period_s
-        try:
-            while not self._stopped.is_set():
-                try:
-                    await asyncio.wait_for(self._stopped.wait(), timeout=period)
-                    return
-                except TimeoutError:
-                    pass
-                try:
-                    await self._run_classifier_cycle()
-                except Exception:
-                    log.exception("classifier cycle failed")
-        except asyncio.CancelledError:
-            raise
-
     async def _run_classifier_cycle(self) -> None:
         new_words = self.buffer.new_words_since(self._last_classifier_words)
         if new_words < settings.classifier_min_new_words:
@@ -164,7 +181,7 @@ class SessionRuntime:
 
         window = self.buffer.classifier_window_text()
         with _db_session() as db:
-            items = self._snapshot_items(db)
+            items = snapshot_items(db, self.session_id)
 
         eligible = self.rules.eligible_items(items)
         if not eligible:
@@ -221,71 +238,20 @@ class SessionRuntime:
                 )
         self._last_classifier_words = self.buffer.total_words
 
-    def _snapshot_items(self, db: OrmSession) -> list[ItemSnapshot]:
-        rows = (
-            db.query(ChecklistItem)
-            .filter(ChecklistItem.session_id == self.session_id)
-            .all()
-        )
-        return [
-            ItemSnapshot(
-                id=r.id,
-                title=r.title,
-                description=r.description,
-                state=r.state,
-                cooldown_cycles=r.cooldown_cycles,
-            )
-            for r in rows
-        ]
-
     async def _apply_and_broadcast(self, updates: list[ItemUpdate]) -> None:
         with _db_session() as db:
-            for u in updates:
-                row = db.get(ChecklistItem, u.id)
-                if row is None:
-                    continue
-                if u.state is not None:
-                    row.state = u.state
-                if u.evidence is not None:
-                    row.evidence = u.evidence
-                if u.cooldown_cycles is not None:
-                    row.cooldown_cycles = u.cooldown_cycles
-            db.commit()
-        await self._broadcast_checklist()
+            apply_updates(db, updates)
+        await self.broadcast_checklist()
 
-    async def _broadcast_checklist(self) -> None:
+    async def broadcast_checklist(self) -> None:
         with _db_session() as db:
-            rows = (
-                db.query(ChecklistItem)
-                .filter(ChecklistItem.session_id == self.session_id)
-                .order_by(ChecklistItem.order)
-                .all()
-            )
-            payload = [
-                ChecklistItemOut.model_validate(r).model_dump(mode="json") for r in rows
-            ]
+            payload = serialize_items(db, self.session_id)
         await self.send({"type": "checklist_delta", "items": payload})
 
     async def _broadcast_transcript(self) -> None:
         await self.send({"type": "transcript_set", "text": self.buffer.display_text})
 
     # ------------------------------------------------------------------ corrector
-
-    async def _corrector_loop(self) -> None:
-        period = settings.corrector_period_s
-        try:
-            while not self._stopped.is_set():
-                try:
-                    await asyncio.wait_for(self._stopped.wait(), timeout=period)
-                    return
-                except TimeoutError:
-                    pass
-                try:
-                    await self._run_corrector_cycle()
-                except Exception:
-                    log.exception("corrector cycle failed")
-        except asyncio.CancelledError:
-            raise
 
     async def _run_corrector_cycle(self) -> None:
         new_words = self.buffer.new_words_since(self._last_corrector_words)
@@ -301,21 +267,16 @@ class SessionRuntime:
             f"running on last {len(snapshot_raw)} chars ({new_words} new words)",
         )
         messages = corrector_prompt.build_messages(snapshot_raw)
-        resp = await self.llm.chat_json(messages)
-        if resp is None:
+        parsed = parse_corrector(await self.llm.chat_json(messages))
+        if parsed is None:
             await self._dev_log(
-                "corrector", "LLM call failed/invalid JSON", level="warn"
+                "corrector",
+                "LLM call failed or returned no 'cleaned' text",
+                level="warn",
             )
             self._last_corrector_words = self.buffer.total_words
             return
-
-        cleaned = resp.get("cleaned")
-        if not isinstance(cleaned, str) or not cleaned.strip():
-            await self._dev_log(
-                "corrector", "LLM returned no 'cleaned' field", level="warn"
-            )
-            self._last_corrector_words = self.buffer.total_words
-            return
+        cleaned = parsed.cleaned
 
         # corrector_snapshot reads display_text, not raw — so the snapshot may
         # already contain a previous polish. We need to install the new
@@ -334,22 +295,6 @@ class SessionRuntime:
 
     # ------------------------------------------------------------------ extractor
 
-    async def _extractor_loop(self) -> None:
-        period = settings.extractor_period_s
-        try:
-            while not self._stopped.is_set():
-                try:
-                    await asyncio.wait_for(self._stopped.wait(), timeout=period)
-                    return
-                except TimeoutError:
-                    pass
-                try:
-                    await self._run_extractor_cycle()
-                except Exception:
-                    log.exception("extractor cycle failed")
-        except asyncio.CancelledError:
-            raise
-
     async def _run_extractor_cycle(self) -> None:
         new_words = self.buffer.new_words_since(self._last_extractor_words)
         if new_words < settings.extractor_min_new_words:
@@ -357,12 +302,7 @@ class SessionRuntime:
 
         window = self.buffer.classifier_window_text(seconds=settings.extractor_window_s)
         with _db_session() as db:
-            rows = (
-                db.query(ChecklistItem)
-                .filter(ChecklistItem.session_id == self.session_id)
-                .all()
-            )
-            existing_titles = [r.title for r in rows]
+            existing_titles = [i.title for i in snapshot_items(db, self.session_id)]
 
         rejected = self.suggestions.rejected_norms()
         active = self.suggestions.active()
@@ -385,65 +325,36 @@ class SessionRuntime:
         messages = extractor_prompt.build_messages(
             existing_titles, active_payload, rejected, window
         )
-        resp = await self.llm.chat_json(messages)
+        result = parse_extractor(await self.llm.chat_json(messages))
         self._last_extractor_words = self.buffer.total_words
-        if resp is None:
+        if result is None:
             await self._dev_log(
                 "extractor", "LLM call failed/invalid JSON", level="warn"
             )
             return
+        response, drops = result
 
         # Re-evaluation: drop obsolete suggestions the LLM flagged.
-        obsolete_raw = resp.get("obsolete")
-        expired = 0
-        if isinstance(obsolete_raw, list):
-            for sid in obsolete_raw:
-                if isinstance(sid, str) and self.suggestions.expire(sid):
-                    expired += 1
+        expired = sum(1 for sid in response.obsolete if self.suggestions.expire(sid))
 
-        # Parse + filter new suggestions.
-        raw_new = resp.get("new")
-        new_suggestions: list[Suggestion] = []
-        low_conf_dropped = 0
-        no_evidence_dropped = 0
-        if isinstance(raw_new, list):
-            for entry in raw_new:
-                if not isinstance(entry, dict):
-                    continue
-                title = entry.get("title")
-                if not isinstance(title, str) or not title.strip():
-                    continue
-                conf = entry.get("confidence")
-                if conf not in ("high", "medium"):
-                    # "low" or malformed → drop.
-                    low_conf_dropped += 1
-                    continue
-                ev = entry.get("evidence")
-                if not isinstance(ev, str) or not ev.strip():
-                    no_evidence_dropped += 1
-                    continue
-                desc = entry.get("description")
-                rationale = entry.get("rationale") or ""
-                new_suggestions.append(
-                    Suggestion(
-                        id=str(uuid.uuid4()),
-                        title=title.strip(),
-                        description=desc
-                        if isinstance(desc, str) and desc.strip()
-                        else None,
-                        rationale=rationale if isinstance(rationale, str) else "",
-                        evidence=ev.strip(),
-                        confidence=conf,
-                    )
-                )
-
+        new_suggestions = [
+            Suggestion(
+                id=str(uuid.uuid4()),
+                title=n.title,
+                description=n.description,
+                rationale=n.rationale,
+                evidence=n.evidence,
+                confidence="high" if n.confidence == "high" else "medium",
+            )
+            for n in response.new
+        ]
         added = self.suggestions.merge(new_suggestions, existing_titles)
 
         dropped_notes: list[str] = []
-        if low_conf_dropped:
-            dropped_notes.append(f"{low_conf_dropped} low/unknown confidence")
-        if no_evidence_dropped:
-            dropped_notes.append(f"{no_evidence_dropped} missing evidence")
+        if drops.low_confidence:
+            dropped_notes.append(f"{drops.low_confidence} low confidence")
+        if drops.invalid:
+            dropped_notes.append(f"{drops.invalid} malformed (e.g. no evidence)")
         dropped_str = f" (dropped {', '.join(dropped_notes)})" if dropped_notes else ""
 
         await self._dev_log(
@@ -455,17 +366,7 @@ class SessionRuntime:
             await self.broadcast_suggestions()
 
     async def broadcast_suggestions(self) -> None:
-        items = [
-            SuggestionOut(
-                id=s.id,
-                title=s.title,
-                description=s.description,
-                rationale=s.rationale,
-                evidence=s.evidence,
-                confidence=s.confidence,
-            ).model_dump(mode="json")
-            for s in self.suggestions.active()
-        ]
+        items = [s.to_out().model_dump(mode="json") for s in self.suggestions.active()]
         await self.send({"type": "suggestions_set", "suggestions": items})
 
     # ------------------------------------------------------------------ dev log

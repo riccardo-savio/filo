@@ -16,9 +16,9 @@ class LLMAdapter(Protocol):
     async def aclose(self) -> None: ...
 
 
-class GptOssAdapter:
+class OpenAIChatAdapter:
     """
-    OpenAI-compatible chat-completions client for gpt-oss-120b.
+    OpenAI-compatible chat-completions client (default model: gpt-oss-120b).
 
     The base URL is expected to include the API version prefix
     (e.g. ``https://api.openai.com/v1``), matching the OpenAI SDK

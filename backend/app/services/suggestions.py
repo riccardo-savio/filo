@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
+from app.schemas.suggestion import SuggestionOut
+
 ConfidenceLevel = Literal["high", "medium"]
 
 
@@ -29,6 +31,16 @@ class Suggestion:
     rationale: str
     evidence: str | None
     confidence: ConfidenceLevel | None = None
+
+    def to_out(self) -> SuggestionOut:
+        return SuggestionOut(
+            id=self.id,
+            title=self.title,
+            description=self.description,
+            rationale=self.rationale,
+            evidence=self.evidence,
+            confidence=self.confidence,
+        )
 
 
 @dataclass
