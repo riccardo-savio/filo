@@ -1,10 +1,12 @@
 """
-Per-session runtime: buffer + classifier loop + corrector loop + WS broadcaster.
+Per-session runtime: transcript buffer, background loops and WS broadcaster.
 
 PoC simplifications:
 - One active session at a time (enforced at the WS layer).
-- Two asyncio tasks: one running the classifier every `classifier_period_s`,
-  one running the transcript corrector every `corrector_period_s`.
+- Four asyncio tasks: an audio worker draining the bounded clip queue into
+  the transcription adapter, and three periodic loops, the classifier
+  (`classifier_period_s`), the transcript corrector (`corrector_period_s`)
+  and the topic extractor (`extractor_period_s`).
 - DB is the source of truth for checklist state. Transcript stays in memory
   until the session ends, then is flushed to the session row.
 """
@@ -42,9 +44,9 @@ log = logging.getLogger(__name__)
 
 Sender = Callable[[dict[str, Any]], Awaitable[None]]
 
-# Audio clips waiting for transcription. The browser sends one ~3 s clip at a
-# time; if transcription falls this far behind, stale audio is worth less than
-# keeping up, so the oldest clip is dropped.
+# Audio clips waiting for transcription. The browser sends a 10 s clip every
+# 8 s (2 s overlap); if transcription falls this far behind, stale audio is
+# worth less than keeping up, so the oldest clip is dropped.
 AUDIO_QUEUE_MAX = 8
 
 

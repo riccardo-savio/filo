@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useReducer, useState } from "react";
 import { AddItemForm } from "../components/AddItemForm";
 import { Checklist } from "../components/Checklist";
 import { DevLog } from "../components/DevLog";
@@ -7,42 +7,37 @@ import { Suggestions } from "../components/Suggestions";
 import { Transcript } from "../components/Transcript";
 import { useAudioCapture } from "../hooks/useAudioCapture";
 import { useBrowserSpeech } from "../hooks/useBrowserSpeech";
+import { useDemoTranscript } from "../hooks/useDemoTranscript";
 import { useSessionSocket } from "../hooks/useSessionSocket";
 import { api } from "../lib/api";
-import type {
-  AudioSource,
-  ChecklistItem,
-  DevLogEntry,
-  Session,
-  Suggestion,
-} from "../lib/types";
+import type { AudioSource, DevLogEntry, Session } from "../lib/types";
+import { initLiveState, liveSessionReducer } from "../state/liveSession";
 
 interface Props {
   session: Session;
   onExit: () => void;
 }
 
-const MAX_LOG_ENTRIES = 300;
-
 export function LiveSession({ session, onExit }: Props) {
-  const [items, setItems] = useState<ChecklistItem[]>(session.items);
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  const [transcript, setTranscript] = useState<string>(session.transcript);
-  const [logs, setLogs] = useState<DevLogEntry[]>([]);
+  const [live, dispatch] = useReducer(
+    liveSessionReducer,
+    session,
+    initLiveState,
+  );
+  const { items, suggestions, transcript, logs, error } = live;
   const [source, setSource] = useState<AudioSource>("microphone");
   const [startedAt, setStartedAt] = useState<Date | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [socketActive, setSocketActive] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
 
-  const appendLog = useCallback((entry: DevLogEntry) => {
-    setLogs((prev) => {
-      const next = [...prev, entry];
-      return next.length > MAX_LOG_ENTRIES
-        ? next.slice(next.length - MAX_LOG_ENTRIES)
-        : next;
-    });
-  }, []);
+  const setError = useCallback(
+    (message: string | null) => dispatch({ type: "error", message }),
+    [],
+  );
+  const appendLog = useCallback(
+    (entry: DevLogEntry) => dispatch({ type: "log", entry }),
+    [],
+  );
 
   const {
     state: wsState,
@@ -50,10 +45,7 @@ export function LiveSession({ session, onExit }: Props) {
     sendText,
   } = useSessionSocket({
     sessionId: socketActive ? session.id : null,
-    onTranscript: setTranscript,
-    onChecklist: setItems,
-    onSuggestions: setSuggestions,
-    onLog: appendLog,
+    onEvent: (event) => dispatch({ type: "ws", event, ts: Date.now() }),
     onError: setError,
     onClose: handleSocketClosed,
   });
@@ -88,19 +80,23 @@ export function LiveSession({ session, onExit }: Props) {
     onError: (err) => setError(err.message),
   });
 
-  const recording = audio.recording || speech.recording;
+  const demo = useDemoTranscript({ onText: sendText });
+
+  const recording = audio.recording || speech.recording || demo.recording;
 
   async function handleStart() {
     setError(null);
     setSocketActive(true);
     setStartedAt(new Date());
     if (source === "chrome") speech.start();
+    else if (source === "demo") demo.start();
     else await audio.start(source);
   }
 
   async function handleStop() {
     audio.stop();
     speech.stop();
+    demo.stop();
     setSocketActive(false);
     setStartedAt(null);
     try {
@@ -130,6 +126,7 @@ export function LiveSession({ session, onExit }: Props) {
   function handleSocketClosed() {
     audio.stop();
     speech.stop();
+    demo.stop();
     setStartedAt(null);
   }
 

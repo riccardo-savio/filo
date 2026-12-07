@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.adapters.llm import OpenAIChatAdapter
+from app.adapters.factory import make_llm_adapter
 from app.adapters.transcription import OpenAITranscriptionAdapter
 from app.core.db import SessionLocal
 from app.models.session import Session as SessionModel
@@ -46,7 +46,7 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
     runtime = SessionRuntime(
         session_id=session_id,
         transcription=OpenAITranscriptionAdapter(),
-        llm=OpenAIChatAdapter(),
+        llm=make_llm_adapter(),
         send=send,
     )
 

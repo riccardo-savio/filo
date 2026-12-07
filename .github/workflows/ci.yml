@@ -43,5 +43,7 @@ jobs:
         run: npm run lint
       - name: Format
         run: npm run format:check
+      - name: Test
+        run: npm test
       - name: Build (type-check + bundle)
         run: npm run build
