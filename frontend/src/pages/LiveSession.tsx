@@ -1,4 +1,4 @@
-import { useCallback, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { AddItemForm } from "../components/AddItemForm";
 import { Notes } from "../components/Notes";
 import { Checklist } from "../components/Checklist";
@@ -12,13 +12,21 @@ import { useDemoTranscript } from "../hooks/useDemoTranscript";
 import { useSessionSocket } from "../hooks/useSessionSocket";
 import { api } from "../lib/api";
 import { flushPendingSaves } from "../lib/pendingSaves";
-import type { AudioSource, DevLogEntry, Session } from "../lib/types";
+import type {
+  AudioSource,
+  DevLogEntry,
+  NoteSection,
+  Session,
+} from "../lib/types";
 import { initLiveState, liveSessionReducer } from "../state/liveSession";
 
 interface Props {
   session: Session;
   onExit: () => void;
 }
+
+/** Close code: the session ended (via /end elsewhere, or already ended). */
+const CODE_SESSION_ENDED = 4005;
 
 export function LiveSession({ session, onExit }: Props) {
   const [live, dispatch] = useReducer(
@@ -40,6 +48,10 @@ export function LiveSession({ session, onExit }: Props) {
   // only once the server's full snapshot arrived so a reload or resume does
   // not flag every existing block.
   const [notesLoaded, setNotesLoaded] = useState(false);
+  // Mirrors notesLoaded for the REST fallback, which must not overwrite a
+  // notes_set that arrived while it was in flight.
+  const notesLoadedRef = useRef(false);
+  const notesRequested = useRef(false);
 
   const setError = useCallback(
     (message: string | null) => dispatch({ type: "error", message }),
@@ -50,19 +62,44 @@ export function LiveSession({ session, onExit }: Props) {
     [],
   );
 
+  const loadNotes = useCallback((sections: NoteSection[]) => {
+    notesLoadedRef.current = true;
+    setNotesLoaded(true);
+    dispatch({
+      type: "ws",
+      event: { type: "notes_set", sections },
+      ts: Date.now(),
+    });
+  }, []);
+
+  const socketSessionId = socketActive && !ended ? session.id : null;
   const {
     state: wsState,
     sendAudio,
     sendText,
   } = useSessionSocket({
-    sessionId: socketActive && !ended ? session.id : null,
+    sessionId: socketSessionId,
     onEvent: (event) => {
-      if (event.type === "notes_set") setNotesLoaded(true);
-      dispatch({ type: "ws", event, ts: Date.now() });
+      if (event.type === "notes_set") loadNotes(event.sections);
+      else dispatch({ type: "ws", event, ts: Date.now() });
     },
     onError: setError,
     onClose: handleSocketClosed,
   });
+
+  // Without a socket (session ended, or connecting gave up) no notes_set
+  // will come: load the notes once over REST instead.
+  useEffect(() => {
+    if (socketSessionId !== null || notesLoaded || notesRequested.current)
+      return;
+    notesRequested.current = true;
+    api.listNotes(session.id).then(
+      (sections) => {
+        if (!notesLoadedRef.current) loadNotes(sections);
+      },
+      () => setError("Impossibile caricare gli appunti"),
+    );
+  }, [socketSessionId, notesLoaded, session.id, loadNotes, setError]);
 
   const onChunk = useCallback(
     (blob: Blob) => {
@@ -145,12 +182,14 @@ export function LiveSession({ session, onExit }: Props) {
     await api.rejectSuggestion(session.id, id);
   }
 
-  // Unexpected close (network, backend restart): stop capturing so we don't
-  // record into the void. Our own closes never reach here.
-  function handleSocketClosed() {
+  // Server close: stop capturing so we don't record into the void. 4005 means
+  // the session was ended elsewhere; anything else (network, backend restart)
+  // offers a reconnect. Our own closes never reach here.
+  function handleSocketClosed(code: number) {
     stopCapture();
     setSocketActive(false);
-    setConnectionLost(true);
+    if (code === CODE_SESSION_ENDED) dispatch({ type: "ended" });
+    else setConnectionLost(true);
   }
 
   function handleReconnect() {
@@ -168,7 +207,7 @@ export function LiveSession({ session, onExit }: Props) {
         recording={recording}
         ended={ended}
         ending={ending}
-        offline={connectionLost}
+        offline={wsState !== "open"}
         onSourceChange={setSource}
         onStart={handleStart}
         onStop={stopCapture}

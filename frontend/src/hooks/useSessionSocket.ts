@@ -9,8 +9,9 @@ interface UseSessionSocketOpts {
   onEvent: (event: WSEvent) => void;
   /** Connection-level failures. */
   onError?: (msg: string) => void;
-  /** Called when the server (or the network) closes the socket. */
-  onClose?: () => void;
+  /** Called with the close code when the server (or the network) closes
+   * the socket; 4005 means the session ended. */
+  onClose?: (code: number) => void;
 }
 
 const CODE_ANOTHER_ACTIVE = 4001;
@@ -65,7 +66,7 @@ export function useSessionSocket(opts: UseSessionSocketOpts) {
           handlersRef.current.onError?.("un'altra sessione è già attiva");
         }
         setStatus({ sessionId, state: "closed" });
-        handlersRef.current.onClose?.();
+        handlersRef.current.onClose?.(ev.code);
       };
       ws.onerror = () => {
         if (isCurrent()) {

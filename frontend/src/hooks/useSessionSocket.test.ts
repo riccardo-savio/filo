@@ -70,6 +70,7 @@ describe("useSessionSocket", () => {
     expect(FakeWebSocket.instances).toHaveLength(4);
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith(4001);
   });
 
   it("ignores the 4001 error event so retries leave no banner", () => {
@@ -102,5 +103,6 @@ describe("useSessionSocket", () => {
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(onError).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith(4005);
   });
 });

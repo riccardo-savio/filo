@@ -8,7 +8,7 @@ interface Props {
   recording: boolean;
   ended?: boolean;
   ending?: boolean;
-  /** Connection lost: capture cannot start. */
+  /** Socket not open (connecting or lost): capture cannot start. */
   offline?: boolean;
   onSourceChange: (s: AudioSource) => void;
   onStart: () => void;

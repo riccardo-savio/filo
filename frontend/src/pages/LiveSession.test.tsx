@@ -10,24 +10,27 @@ vi.mock("../lib/api", () => ({
   api: {
     endSession: vi.fn(),
     patchBlock: vi.fn(),
+    listNotes: vi.fn().mockResolvedValue([]),
   },
 }));
 
 const socket = vi.hoisted(() => ({
   sessionIds: [] as (string | null)[],
   emit: (() => {}) as (e: unknown) => void,
-  close: (() => {}) as () => void,
+  close: (() => {}) as (code?: number) => void,
+  state: "open" as string,
 }));
 vi.mock("../hooks/useSessionSocket", () => ({
   useSessionSocket: (opts: {
     sessionId: string | null;
     onEvent: (e: unknown) => void;
-    onClose: () => void;
+    onClose: (code: number) => void;
   }) => {
     socket.sessionIds.push(opts.sessionId);
     socket.emit = opts.onEvent;
-    socket.close = opts.onClose;
-    return { state: "open", sendAudio: vi.fn(), sendText: vi.fn() };
+    socket.close = (code = 1006) => opts.onClose(code);
+    const state = opts.sessionId ? socket.state : "idle";
+    return { state, sendAudio: vi.fn(), sendText: vi.fn() };
   },
 }));
 vi.mock("../hooks/useAudioCapture", () => ({
@@ -69,6 +72,7 @@ afterEach(async () => {
   await flushPendingSaves();
   vi.clearAllMocks();
   socket.sessionIds = [];
+  socket.state = "open";
 });
 
 const lastSocketId = () => socket.sessionIds[socket.sessionIds.length - 1];
@@ -123,5 +127,57 @@ describe("LiveSession", () => {
     await userEvent.click(screen.getByRole("button", { name: /riconnetti/i }));
     expect(lastSocketId()).toBe("s1");
     expect(screen.queryByText("Connessione persa")).toBeNull();
+  });
+
+  it("treats a 4005 close as the session ending elsewhere", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    act(() => socket.emit({ type: "notes_set", sections }));
+    await screen.findByDisplayValue("una nota");
+
+    act(() => socket.close(4005));
+
+    expect(await screen.findByText("Sessione terminata")).toBeTruthy();
+    expect(screen.queryByText("Connessione persa")).toBeNull();
+    expect(screen.getByText("una nota")).toBeTruthy();
+    expect(lastSocketId()).toBeNull();
+  });
+
+  it("keeps Avvia disabled until the socket is open", () => {
+    socket.state = "connecting";
+    const { rerender } = render(
+      <LiveSession session={session} onExit={vi.fn()} />,
+    );
+    const avvia = () =>
+      screen.getByRole("button", { name: /avvia/i }) as HTMLButtonElement;
+    expect(avvia().disabled).toBe(true);
+
+    socket.state = "open";
+    rerender(<LiveSession session={session} onExit={vi.fn()} />);
+    expect(avvia().disabled).toBe(false);
+  });
+
+  it("loads the notes over REST once when the socket gives up before notes_set", async () => {
+    vi.mocked(api.listNotes).mockResolvedValue(sections);
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    expect(screen.getByText("Caricamento appunti…")).toBeTruthy();
+
+    act(() => socket.close(4001));
+
+    expect(await screen.findByDisplayValue("una nota")).toBeTruthy();
+    expect(api.listNotes).toHaveBeenCalledTimes(1);
+    expect(api.listNotes).toHaveBeenCalledWith("s1");
+  });
+
+  it("loads the notes of an already ended session over REST", async () => {
+    vi.mocked(api.listNotes).mockResolvedValue(sections);
+    render(
+      <LiveSession
+        session={{ ...session, ended_at: "2026-01-01T01:00:00Z" }}
+        onExit={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("una nota")).toBeTruthy();
+    expect(api.listNotes).toHaveBeenCalledTimes(1);
   });
 });
