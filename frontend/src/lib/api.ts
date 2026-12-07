@@ -42,6 +42,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ title, items }),
     }),
+  listSessions: () => request<Session[]>("/api/sessions"),
   getSession: (id: string) => request<Session>(`/api/sessions/${id}`),
   endSession: (id: string) =>
     request<Session>(`/api/sessions/${id}/end`, { method: "POST" }),

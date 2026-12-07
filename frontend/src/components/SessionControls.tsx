@@ -6,6 +6,7 @@ interface Props {
   startedAt: Date | null;
   source: AudioSource;
   recording: boolean;
+  ended?: boolean;
   onSourceChange: (s: AudioSource) => void;
   onStart: () => void;
   onStop: () => void;
@@ -25,6 +26,7 @@ export function SessionControls({
   startedAt,
   source,
   recording,
+  ended = false,
   onSourceChange,
   onStart,
   onStop,
@@ -71,6 +73,8 @@ export function SessionControls({
           >
             Interrompi
           </button>
+        ) : ended ? (
+          <span className="text-sm text-slate-500">Sessione terminata</span>
         ) : (
           <button
             onClick={onStart}
