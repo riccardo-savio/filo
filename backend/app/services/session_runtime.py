@@ -3,10 +3,11 @@ Per-session runtime: transcript buffer, background loops and WS broadcaster.
 
 PoC simplifications:
 - One active session at a time (enforced at the WS layer).
-- Four asyncio tasks: an audio worker draining the bounded clip queue into
-  the transcription adapter, and three periodic loops, the classifier
-  (`classifier_period_s`), the transcript corrector (`corrector_period_s`)
-  and the topic extractor (`extractor_period_s`).
+- Five asyncio tasks: an audio worker draining the bounded clip queue into
+  the transcription adapter, and four periodic loops, the classifier
+  (`classifier_period_s`), the transcript corrector (`corrector_period_s`),
+  the topic extractor (`extractor_period_s`) and the notes writer
+  (`notes_period_s`).
 - DB is the source of truth for checklist state. Transcript stays in memory
   while the session is live and is flushed to the session row when the runtime
   stops (a disconnect only pauses: the next connection reloads it).
@@ -27,8 +28,9 @@ from app.adapters.transcription import TranscriptionAdapter
 from app.core.config import settings
 from app.prompts import corrector as corrector_prompt
 from app.prompts import extractor as extractor_prompt
+from app.prompts import notes as notes_prompt
 from app.prompts.classifier import OpenItemForPrompt, build_messages
-from app.schemas.llm import parse_corrector, parse_extractor
+from app.schemas.llm import parse_corrector, parse_extractor, parse_notes
 from app.services import notes_store
 from app.services.checklist_store import (
     load_serialized,
@@ -71,9 +73,11 @@ class SessionRuntime:
         self._last_classifier_words = 0
         self._last_corrector_words = 0
         self._last_extractor_words = 0
+        self._last_notes_words = 0
         self._classifier_task: asyncio.Task[None] | None = None
         self._corrector_task: asyncio.Task[None] | None = None
         self._extractor_task: asyncio.Task[None] | None = None
+        self._notes_task: asyncio.Task[None] | None = None
         self._audio_task: asyncio.Task[None] | None = None
         self._audio_queue: asyncio.Queue[tuple[bytes, str]] = asyncio.Queue(
             maxsize=AUDIO_QUEUE_MAX
@@ -106,6 +110,7 @@ class SessionRuntime:
             self._last_classifier_words = total
             self._last_corrector_words = total
             self._last_extractor_words = total
+            self._last_notes_words = total
         self._loaded = True
         await self.broadcast_checklist()
         await self._broadcast_transcript()
@@ -130,13 +135,23 @@ class SessionRuntime:
                 "extractor", settings.extractor_period_s, self._run_extractor_cycle
             )
         )
+        self._notes_task = asyncio.create_task(
+            self._periodic("notes", settings.notes_period_s, self._run_notes_cycle)
+        )
 
     def _history_age(self) -> float:
         """Age that puts preloaded history outside every LLM window.
 
         Extend the max() when a cycle gains its own window setting.
         """
-        return max(self.buffer.window_seconds, settings.extractor_window_s) + 1
+        return (
+            max(
+                self.buffer.window_seconds,
+                settings.extractor_window_s,
+                settings.notes_window_s,
+            )
+            + 1
+        )
 
     async def stop(self) -> None:
         """Pause the session: stop the loops and save the transcript.
@@ -153,6 +168,7 @@ class SessionRuntime:
                 self._classifier_task,
                 self._corrector_task,
                 self._extractor_task,
+                self._notes_task,
             ):
                 if task is None:
                     continue
@@ -416,6 +432,50 @@ class SessionRuntime:
         )
         if expired or added:
             await self.broadcast_suggestions()
+
+    # ------------------------------------------------------------------ notes
+
+    async def _run_notes_cycle(self) -> None:
+        new_words = self.buffer.new_words_since(self._last_notes_words)
+        if new_words < settings.notes_min_new_words:
+            return
+
+        window = self.buffer.classifier_window_text(seconds=settings.notes_window_s)
+        state = await asyncio.to_thread(notes_store.load_state, self.session_id)
+        aliases = notes_prompt.make_aliases(state)
+        await self._dev_log(
+            "notes",
+            f"running: {len(state.sections)} sections, "
+            f"{sum(1 for b in state.blocks if not b.deleted)} lines, "
+            f"{sum(1 for b in state.blocks if b.deleted)} removed, "
+            f"window={len(window)} chars",
+        )
+
+        messages = notes_prompt.build_messages(state, aliases, window)
+        ops = parse_notes(await self.llm.chat_json(messages))
+        self._last_notes_words = self.buffer.total_words
+        if ops is None:
+            await self._dev_log("notes", "LLM call failed/invalid JSON", level="warn")
+            return
+
+        # Re-resolved against the stored state: user edits made during the
+        # LLM call win over this (older) snapshot.
+        changes = await asyncio.to_thread(
+            notes_store.apply_llm_ops, self.session_id, ops, aliases
+        )
+        dropped = (
+            f" (dropped {len(changes.dropped)}: {'; '.join(changes.dropped)})"
+            if changes.dropped
+            else ""
+        )
+        await self._dev_log(
+            "notes",
+            f"+{len(changes.new_sections)} sections, +{len(changes.new_blocks)} "
+            f"lines, ~{len(changes.updates)} updated, -{len(changes.removals)} "
+            f"removed{dropped}",
+        )
+        if not changes.empty():
+            await self.broadcast_notes()
 
     async def broadcast_suggestions(self) -> None:
         items = [s.to_out().model_dump(mode="json") for s in self.suggestions.active()]

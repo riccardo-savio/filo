@@ -3,9 +3,11 @@ Deterministic stand-in for the LLM, selected with ``LLM_PROVIDER=mock``.
 
 It lets anyone run Filo end to end without a model server: the classifier
 is a keyword-overlap heuristic, the corrector returns its input unchanged and
-the extractor never suggests anything. It recognises which prompt it was given
-by the system message, and reads the items and transcript back from the user
-message produced by ``app.prompts.classifier.build_messages``.
+the extractor never suggests anything and the notes writer copies new
+sentences of the transcript into an "Appunti" section. It recognises which
+prompt it was given by the system message, and reads the items and transcript
+back from the user message produced by ``app.prompts.classifier.build_messages``
+(or ``app.prompts.notes.build_messages``).
 """
 
 from __future__ import annotations
@@ -14,7 +16,8 @@ import re
 import unicodedata
 from typing import Any
 
-from app.prompts import classifier, corrector, extractor
+from app.prompts import classifier, corrector, extractor, notes
+from app.services.note_rules import normalize
 
 # Share of an item's keywords that must appear in the transcript.
 DISCUSSED_SCORE = 0.5
@@ -104,6 +107,49 @@ def _classify(user_prompt: str) -> dict[str, Any]:
     return {"touched_items": touched}
 
 
+_SECTION_LINE = re.compile(r"^## \[(\S+)\] (.*)$")
+_BLOCK_LINE = re.compile(r"^- \[\S+\] \((?:llm|user)\) (.*)$")
+_NOTES_SECTION_TITLE = "Appunti"
+_NOTES_MIN_WORDS = 4
+_NOTES_MAX_ADDS = 3
+
+
+def _notes(user_prompt: str) -> dict[str, Any]:
+    """Add the transcript's sentences that are not in the notes yet."""
+    head, _, transcript = user_prompt.partition("\nTRANSCRIPT:\n")
+    notes_part, _, removed_part = head.partition("\nREMOVED BY USER:\n")
+    known: set[str] = set()
+    section: str | None = None
+    for line in notes_part.splitlines():
+        if m := _SECTION_LINE.match(line):
+            if normalize(m.group(2)) == normalize(_NOTES_SECTION_TITLE):
+                section = m.group(1)
+        elif m := _BLOCK_LINE.match(line):
+            known.add(normalize(m.group(1)))
+    for line in removed_part.splitlines():
+        if line.startswith("- "):
+            known.add(normalize(line[2:]))
+
+    texts: list[str] = []
+    for sentence in _SENTENCE_END.split(transcript.strip()):
+        key = normalize(sentence)
+        if len(sentence.split()) < _NOTES_MIN_WORDS or key in known:
+            continue
+        known.add(key)
+        texts.append(sentence.strip())
+        if len(texts) == _NOTES_MAX_ADDS:
+            break
+    if not texts:
+        return {"ops": []}
+
+    ops: list[dict[str, Any]] = []
+    if section is None:
+        section = "n1"
+        ops.append({"op": "add_section", "ref": section, "title": _NOTES_SECTION_TITLE})
+    ops.extend({"op": "add_block", "section": section, "text": t} for t in texts)
+    return {"ops": ops}
+
+
 class MockLLMAdapter:
     async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
         system = messages[0]["content"] if messages else None
@@ -114,6 +160,8 @@ class MockLLMAdapter:
             return {"cleaned": user.removeprefix("RAW:\n")}
         if system == extractor.SYSTEM_PROMPT:
             return {"obsolete": [], "new": []}
+        if system == notes.SYSTEM_PROMPT:
+            return _notes(user)
         return None
 
     async def aclose(self) -> None:
