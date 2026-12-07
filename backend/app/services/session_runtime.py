@@ -15,26 +15,21 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable
 from typing import Any
-
-from sqlalchemy.orm import Session as OrmSession
 
 from app.adapters.llm import LLMAdapter
 from app.adapters.transcription import TranscriptionAdapter
 from app.core.config import settings
-from app.core.db import SessionLocal
-from app.models.session import Session as SessionModel
 from app.prompts import corrector as corrector_prompt
 from app.prompts import extractor as extractor_prompt
 from app.prompts.classifier import OpenItemForPrompt, build_messages
 from app.schemas.llm import parse_corrector, parse_extractor
 from app.services.checklist_store import (
-    apply_updates,
-    serialize_items,
-    snapshot_items,
+    finalize_session,
+    load_serialized,
+    load_snapshot,
+    save_updates,
 )
 from app.services.suggestions import Suggestion, SuggestionStore
 from app.services.topic_classifier import (
@@ -46,15 +41,6 @@ from app.services.transcript_buffer import TranscriptBuffer
 log = logging.getLogger(__name__)
 
 Sender = Callable[[dict[str, Any]], Awaitable[None]]
-
-
-@contextmanager
-def _db_session() -> Iterator[OrmSession]:
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 class SessionRuntime:
@@ -116,12 +102,9 @@ class SessionRuntime:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-        with _db_session() as db:
-            sess = db.get(SessionModel, self.session_id)
-            if sess is not None:
-                sess.transcript = self.buffer.display_text
-                sess.ended_at = datetime.now(UTC)
-                db.commit()
+        await asyncio.to_thread(
+            finalize_session, self.session_id, self.buffer.display_text
+        )
         await self.transcription.aclose()
         await self.llm.aclose()
 
@@ -180,8 +163,7 @@ class SessionRuntime:
             return
 
         window = self.buffer.classifier_window_text()
-        with _db_session() as db:
-            items = snapshot_items(db, self.session_id)
+        items = await asyncio.to_thread(load_snapshot, self.session_id)
 
         eligible = self.rules.eligible_items(items)
         if not eligible:
@@ -239,13 +221,11 @@ class SessionRuntime:
         self._last_classifier_words = self.buffer.total_words
 
     async def _apply_and_broadcast(self, updates: list[ItemUpdate]) -> None:
-        with _db_session() as db:
-            apply_updates(db, updates)
+        await asyncio.to_thread(save_updates, updates)
         await self.broadcast_checklist()
 
     async def broadcast_checklist(self) -> None:
-        with _db_session() as db:
-            payload = serialize_items(db, self.session_id)
+        payload = await asyncio.to_thread(load_serialized, self.session_id)
         await self.send({"type": "checklist_delta", "items": payload})
 
     async def _broadcast_transcript(self) -> None:
@@ -301,8 +281,8 @@ class SessionRuntime:
             return
 
         window = self.buffer.classifier_window_text(seconds=settings.extractor_window_s)
-        with _db_session() as db:
-            existing_titles = [i.title for i in snapshot_items(db, self.session_id)]
+        snapshot = await asyncio.to_thread(load_snapshot, self.session_id)
+        existing_titles = [i.title for i in snapshot]
 
         rejected = self.suggestions.rejected_norms()
         active = self.suggestions.active()

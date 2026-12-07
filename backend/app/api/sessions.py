@@ -1,13 +1,13 @@
+import asyncio
 import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy.orm import Session as OrmSession
 
 from app.core.config import settings
-from app.core.db import DbSession
+from app.core.db import DbSession, SessionLocal
 from app.models.checklist_item import ChecklistItem, ItemState
 from app.models.session import Session as SessionModel
 from app.models.template import Template
@@ -129,33 +129,48 @@ async def _broadcast_live_checklist(session_id: str) -> None:
         await rt.broadcast_checklist()
 
 
-@router.post("/sessions/{session_id}/items", response_model=ChecklistItemOut)
-async def add_item_live(
+# Endpoints below are async because they push WebSocket updates; their DB
+# work runs in a worker thread (asyncio.to_thread) so the blocking SQLite I/O
+# never stalls the event loop that serves the live session.
+
+
+def _insert_item(
     session_id: str,
-    payload: ChecklistItemIn,
-    db: DbSession,
-) -> ChecklistItem:
+    title: str,
+    description: str | None,
+    state: ItemState = ItemState.OPEN,
+    evidence: str | None = None,
+) -> ChecklistItemOut:
+    with SessionLocal() as db:
+        sess = db.get(SessionModel, session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        if sess.ended_at is not None:
+            raise HTTPException(status_code=409, detail="session already ended")
+        item = ChecklistItem(
+            id=str(uuid.uuid4()),
+            session_id=session_id,
+            title=title,
+            description=description,
+            state=state,
+            evidence=evidence,
+            order=next_item_order(db, session_id),
+        )
+        db.add(item)
+        db.commit()
+        db.refresh(item)
+        return ChecklistItemOut.model_validate(item)
+
+
+@router.post("/sessions/{session_id}/items", response_model=ChecklistItemOut)
+async def add_item_live(session_id: str, payload: ChecklistItemIn) -> ChecklistItemOut:
     """Add a new checklist item to an in-progress (or pre-start) session."""
-    sess = db.get(SessionModel, session_id)
-    if sess is None:
-        raise HTTPException(status_code=404, detail="session not found")
-    if sess.ended_at is not None:
-        raise HTTPException(status_code=409, detail="session already ended")
     title = payload.title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="title is required")
-
-    next_order = next_item_order(db, session_id)
-    item = ChecklistItem(
-        id=str(uuid.uuid4()),
-        session_id=session_id,
-        title=title,
-        description=(payload.description or None),
-        order=next_order,
+    item = await asyncio.to_thread(
+        _insert_item, session_id, title, payload.description or None
     )
-    db.add(item)
-    db.commit()
-    db.refresh(item)
 
     # If the new item matches an active suggestion, remove it from the pool.
     rt = manager.current_for(session_id)
@@ -166,41 +181,48 @@ async def add_item_live(
     return item
 
 
+def _transition_item_sync(
+    item_id: str, compute: Callable[[ItemState], Transition]
+) -> tuple[str, ChecklistItemOut]:
+    with SessionLocal() as db:
+        item = db.get(ChecklistItem, item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="item not found")
+        try:
+            transition = compute(item.state)
+        except InvalidTransition as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        apply_transition(item, transition)
+        db.commit()
+        db.refresh(item)
+        return item.session_id, ChecklistItemOut.model_validate(item)
+
+
 async def _transition_item(
-    db: OrmSession, item_id: str, compute: Callable[[ItemState], Transition]
-) -> ChecklistItem:
-    item = db.get(ChecklistItem, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="item not found")
-    try:
-        transition = compute(item.state)
-    except InvalidTransition as e:
-        raise HTTPException(status_code=409, detail=str(e)) from e
-    apply_transition(item, transition)
-    db.commit()
-    db.refresh(item)
-    await _broadcast_live_checklist(item.session_id)
+    item_id: str, compute: Callable[[ItemState], Transition]
+) -> ChecklistItemOut:
+    session_id, item = await asyncio.to_thread(_transition_item_sync, item_id, compute)
+    await _broadcast_live_checklist(session_id)
     return item
 
 
 @router.post("/items/{item_id}/confirm", response_model=ChecklistItemOut)
-async def confirm_item(item_id: str, db: DbSession) -> ChecklistItem:
-    return await _transition_item(db, item_id, transitions.confirm)
+async def confirm_item(item_id: str) -> ChecklistItemOut:
+    return await _transition_item(item_id, transitions.confirm)
 
 
 @router.post("/items/{item_id}/reject", response_model=ChecklistItemOut)
-async def reject_item(item_id: str, db: DbSession) -> ChecklistItem:
+async def reject_item(item_id: str) -> ChecklistItemOut:
     return await _transition_item(
-        db,
         item_id,
         lambda state: transitions.reject(state, settings.reject_cooldown_cycles),
     )
 
 
 @router.post("/items/{item_id}/toggle", response_model=ChecklistItemOut)
-async def toggle_item(item_id: str, db: DbSession) -> ChecklistItem:
+async def toggle_item(item_id: str) -> ChecklistItemOut:
     """Manual toggle between open and discussed (un-discuss is re-eligible)."""
-    return await _transition_item(db, item_id, transitions.toggle)
+    return await _transition_item(item_id, transitions.toggle)
 
 
 # --------------------------------------------------------------------- suggestions
@@ -222,11 +244,7 @@ def list_suggestions(session_id: str) -> list[SuggestionOut]:
     "/sessions/{session_id}/suggestions/{suggestion_id}/accept",
     response_model=ChecklistItemOut,
 )
-async def accept_suggestion(
-    session_id: str,
-    suggestion_id: str,
-    db: DbSession,
-) -> ChecklistItem:
+async def accept_suggestion(session_id: str, suggestion_id: str) -> ChecklistItemOut:
     """Accept a suggestion → create a real checklist item.
 
     If the suggestion carries a concrete evidence quote we add the item
@@ -241,21 +259,14 @@ async def accept_suggestion(
     if sugg is None:
         raise HTTPException(status_code=404, detail="suggestion not found")
 
-    next_order = next_item_order(db, session_id)
-    state = ItemState.DISCUSSED if sugg.evidence else ItemState.OPEN
-    item = ChecklistItem(
-        id=str(uuid.uuid4()),
-        session_id=session_id,
-        title=sugg.title,
-        description=sugg.description,
-        state=state,
-        evidence=sugg.evidence,
-        order=next_order,
+    item = await asyncio.to_thread(
+        _insert_item,
+        session_id,
+        sugg.title,
+        sugg.description,
+        ItemState.DISCUSSED if sugg.evidence else ItemState.OPEN,
+        sugg.evidence,
     )
-    db.add(item)
-    db.commit()
-    db.refresh(item)
-
     await rt.broadcast_suggestions()
     await _broadcast_live_checklist(session_id)
     return item
