@@ -1,11 +1,15 @@
 """Tolerant parsing of LLM JSON responses: bad entries are dropped one by one."""
 
 from app.schemas.llm import (
+    AddBlockOp,
+    AddSectionOp,
+    DeleteBlockOp,
     ExtractorDrops,
     TouchedItem,
     parse_classifier,
     parse_corrector,
     parse_extractor,
+    parse_notes,
 )
 
 # --------------------------------------------------------------------- classifier
@@ -138,3 +142,37 @@ def test_extractor_null_optional_fields_keep_the_suggestion() -> None:
     assert response.new[0].rationale == ""
     assert response.new[0].description is None
     assert drops == ExtractorDrops(low_confidence=0, invalid=0)
+
+
+# --------------------------------------------------------------------- notes
+
+
+def test_notes_keeps_valid_ops_and_drops_malformed_ones() -> None:
+    ops = parse_notes(
+        {
+            "ops": [
+                {"op": "add_section", "ref": "n1", "title": "Tempi"},
+                {"op": "add_block", "section": "n1", "text": "Giugno."},
+                {"op": "explode", "block": "b1"},
+                {"op": "update_block", "block": "b1", "text": "  "},
+                {"op": "delete_block"},
+                {"op": "delete_block", "block": "b2"},
+                "junk",
+            ]
+        }
+    )
+
+    assert ops == [
+        AddSectionOp(op="add_section", ref="n1", title="Tempi"),
+        AddBlockOp(op="add_block", section="n1", text="Giugno."),
+        DeleteBlockOp(op="delete_block", block="b2"),
+    ]
+
+
+def test_notes_non_list_ops_is_none() -> None:
+    assert parse_notes({"ops": "nope"}) is None
+    assert parse_notes({}) is None
+
+
+def test_notes_missing_response_is_none() -> None:
+    assert parse_notes(None) is None
