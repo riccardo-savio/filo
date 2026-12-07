@@ -50,10 +50,28 @@ export interface Suggestion {
   confidence: SuggestionConfidence | null;
 }
 
+export type NoteAuthor = "llm" | "user";
+
+export interface NoteBlock {
+  id: string;
+  text: string;
+  author: NoteAuthor;
+  order: number;
+}
+
+export interface NoteSection {
+  id: string;
+  title: string;
+  author: NoteAuthor;
+  order: number;
+  blocks: NoteBlock[];
+}
+
 export type WSEvent =
   | { type: "transcript_set"; text: string }
   | { type: "checklist_delta"; items: ChecklistItem[] }
   | { type: "suggestions_set"; suggestions: Suggestion[] }
+  | { type: "notes_set"; sections: NoteSection[] }
   | { type: "log"; source: string; level: LogLevel; message: string }
   | { type: "error"; message: string };
 
