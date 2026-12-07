@@ -1,6 +1,7 @@
+import asyncio
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -15,17 +16,24 @@ router = APIRouter()
 log = logging.getLogger(__name__)
 
 
-@router.websocket("/ws/sessions/{session_id}")
-async def session_ws(websocket: WebSocket, session_id: str) -> None:
-    # Reject unknown sessions up front.
+def _session_status(session_id: str) -> Literal["missing", "ended", "live"]:
     with SessionLocal() as db:
         sess = db.get(SessionModel, session_id)
         if sess is None:
-            await websocket.close(code=4004, reason="session not found")
-            return
-        if sess.ended_at is not None:
-            await websocket.close(code=4005, reason="session already ended")
-            return
+            return "missing"
+        return "ended" if sess.ended_at is not None else "live"
+
+
+@router.websocket("/ws/sessions/{session_id}")
+async def session_ws(websocket: WebSocket, session_id: str) -> None:
+    # Reject unknown or finished sessions up front.
+    status = await asyncio.to_thread(_session_status, session_id)
+    if status == "missing":
+        await websocket.close(code=4004, reason="session not found")
+        return
+    if status == "ended":
+        await websocket.close(code=4005, reason="session already ended")
+        return
 
     await websocket.accept()
 
@@ -62,7 +70,7 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
             # messages; `transcript_text` carries a phrase already recognised
             # by the browser (Chrome Web Speech API), so transcription is skipped.
             if (payload := msg.get("bytes")) is not None:
-                await runtime.ingest_audio(payload, "audio/webm")
+                runtime.enqueue_audio(payload, "audio/webm")
             elif (raw := msg.get("text")) is not None:
                 try:
                     data = json.loads(raw)

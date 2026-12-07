@@ -1,13 +1,23 @@
-"""Database helpers for checklist items, shared by the API and the runtime."""
+"""
+Database helpers for checklist items, shared by the API and the runtime.
+
+The functions taking an ``OrmSession`` compose inside a caller's session.
+The ``load_*`` / ``save_*`` / ``finalize_session`` wrappers open their own
+short-lived session: they are what async code hands to ``asyncio.to_thread``
+so the blocking SQLite I/O never runs on the event loop.
+"""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as OrmSession
 
+from app.core.db import SessionLocal
 from app.models.checklist_item import ChecklistItem, ItemState
+from app.models.session import Session as SessionModel
 from app.schemas.checklist import ChecklistItemOut
 from app.services.topic_classifier import ItemSnapshot, ItemUpdate
 
@@ -67,3 +77,31 @@ def serialize_items(db: OrmSession, session_id: str) -> list[dict[str, Any]]:
         ChecklistItemOut.model_validate(r).model_dump(mode="json")
         for r in _items(db, session_id)
     ]
+
+
+# ----------------------------------------------------- self-contained wrappers
+
+
+def load_snapshot(session_id: str) -> list[ItemSnapshot]:
+    with SessionLocal() as db:
+        return snapshot_items(db, session_id)
+
+
+def save_updates(updates: list[ItemUpdate]) -> None:
+    with SessionLocal() as db:
+        apply_updates(db, updates)
+
+
+def load_serialized(session_id: str) -> list[dict[str, Any]]:
+    with SessionLocal() as db:
+        return serialize_items(db, session_id)
+
+
+def finalize_session(session_id: str, transcript: str) -> None:
+    """Persist the final transcript and mark the session as ended."""
+    with SessionLocal() as db:
+        sess = db.get(SessionModel, session_id)
+        if sess is not None:
+            sess.transcript = transcript
+            sess.ended_at = datetime.now(UTC)
+            db.commit()

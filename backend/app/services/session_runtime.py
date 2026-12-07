@@ -15,26 +15,21 @@ import asyncio
 import contextlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable
 from typing import Any
-
-from sqlalchemy.orm import Session as OrmSession
 
 from app.adapters.llm import LLMAdapter
 from app.adapters.transcription import TranscriptionAdapter
 from app.core.config import settings
-from app.core.db import SessionLocal
-from app.models.session import Session as SessionModel
 from app.prompts import corrector as corrector_prompt
 from app.prompts import extractor as extractor_prompt
 from app.prompts.classifier import OpenItemForPrompt, build_messages
 from app.schemas.llm import parse_corrector, parse_extractor
 from app.services.checklist_store import (
-    apply_updates,
-    serialize_items,
-    snapshot_items,
+    finalize_session,
+    load_serialized,
+    load_snapshot,
+    save_updates,
 )
 from app.services.suggestions import Suggestion, SuggestionStore
 from app.services.topic_classifier import (
@@ -47,14 +42,10 @@ log = logging.getLogger(__name__)
 
 Sender = Callable[[dict[str, Any]], Awaitable[None]]
 
-
-@contextmanager
-def _db_session() -> Iterator[OrmSession]:
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+# Audio clips waiting for transcription. The browser sends one ~3 s clip at a
+# time; if transcription falls this far behind, stale audio is worth less than
+# keeping up, so the oldest clip is dropped.
+AUDIO_QUEUE_MAX = 8
 
 
 class SessionRuntime:
@@ -77,6 +68,10 @@ class SessionRuntime:
         self._classifier_task: asyncio.Task[None] | None = None
         self._corrector_task: asyncio.Task[None] | None = None
         self._extractor_task: asyncio.Task[None] | None = None
+        self._audio_task: asyncio.Task[None] | None = None
+        self._audio_queue: asyncio.Queue[tuple[bytes, str]] = asyncio.Queue(
+            maxsize=AUDIO_QUEUE_MAX
+        )
         self.suggestions = SuggestionStore()
         self._stopped = asyncio.Event()
 
@@ -87,6 +82,7 @@ class SessionRuntime:
         await self.broadcast_checklist()
         await self._broadcast_transcript()
         await self.broadcast_suggestions()
+        self._audio_task = asyncio.create_task(self._audio_worker())
         self._classifier_task = asyncio.create_task(
             self._periodic(
                 "classifier", settings.classifier_period_s, self._run_classifier_cycle
@@ -107,6 +103,7 @@ class SessionRuntime:
         log.info("session %s runtime stopping", self.session_id)
         self._stopped.set()
         for task in (
+            self._audio_task,
             self._classifier_task,
             self._corrector_task,
             self._extractor_task,
@@ -116,12 +113,9 @@ class SessionRuntime:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-        with _db_session() as db:
-            sess = db.get(SessionModel, self.session_id)
-            if sess is not None:
-                sess.transcript = self.buffer.display_text
-                sess.ended_at = datetime.now(UTC)
-                db.commit()
+        await asyncio.to_thread(
+            finalize_session, self.session_id, self.buffer.display_text
+        )
         await self.transcription.aclose()
         await self.llm.aclose()
 
@@ -146,11 +140,24 @@ class SessionRuntime:
 
     # ------------------------------------------------------------------ audio
 
-    async def ingest_audio(self, data: bytes, mime_type: str) -> None:
+    def enqueue_audio(self, data: bytes, mime_type: str) -> None:
+        """Queue a clip for transcription without waiting for it."""
         if not data:
             return
-        text = await self.transcription.transcribe(data, mime_type)
-        await self.ingest_text(text)
+        if self._audio_queue.full():
+            self._audio_queue.get_nowait()
+            log.warning("transcription is falling behind: dropped oldest clip")
+        self._audio_queue.put_nowait((data, mime_type))
+
+    async def _audio_worker(self) -> None:
+        """Transcribe queued clips one at a time, in arrival order."""
+        while True:
+            data, mime_type = await self._audio_queue.get()
+            try:
+                text = await self.transcription.transcribe(data, mime_type)
+                await self.ingest_text(text)
+            except Exception:
+                log.exception("audio clip transcription failed")
 
     async def ingest_text(self, text: str) -> None:
         """Append already-transcribed text: transcription output, or phrases the
@@ -180,8 +187,7 @@ class SessionRuntime:
             return
 
         window = self.buffer.classifier_window_text()
-        with _db_session() as db:
-            items = snapshot_items(db, self.session_id)
+        items = await asyncio.to_thread(load_snapshot, self.session_id)
 
         eligible = self.rules.eligible_items(items)
         if not eligible:
@@ -239,13 +245,11 @@ class SessionRuntime:
         self._last_classifier_words = self.buffer.total_words
 
     async def _apply_and_broadcast(self, updates: list[ItemUpdate]) -> None:
-        with _db_session() as db:
-            apply_updates(db, updates)
+        await asyncio.to_thread(save_updates, updates)
         await self.broadcast_checklist()
 
     async def broadcast_checklist(self) -> None:
-        with _db_session() as db:
-            payload = serialize_items(db, self.session_id)
+        payload = await asyncio.to_thread(load_serialized, self.session_id)
         await self.send({"type": "checklist_delta", "items": payload})
 
     async def _broadcast_transcript(self) -> None:
@@ -301,8 +305,8 @@ class SessionRuntime:
             return
 
         window = self.buffer.classifier_window_text(seconds=settings.extractor_window_s)
-        with _db_session() as db:
-            existing_titles = [i.title for i in snapshot_items(db, self.session_id)]
+        snapshot = await asyncio.to_thread(load_snapshot, self.session_id)
+        existing_titles = [i.title for i in snapshot]
 
         rejected = self.suggestions.rejected_norms()
         active = self.suggestions.active()
