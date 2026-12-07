@@ -145,3 +145,16 @@ async def test_evidence_prefers_sentences_naming_the_title() -> None:
 
     assert resp is not None
     assert resp["touched_items"][0]["evidence"] == "La proposta di valore è chiara."
+
+
+async def test_evidence_from_unpunctuated_speech_is_a_short_excerpt() -> None:
+    # Chrome's speech recognition often emits long runs with no punctuation.
+    filler = " ".join(["allora vediamo un attimo"] * 30)
+    window = f"{filler} parliamo del budget per il progetto {filler}"
+
+    resp = await _classify([("i1", "Budget", None)], window)
+
+    assert resp is not None
+    evidence = resp["touched_items"][0]["evidence"]
+    assert len(evidence) <= 200
+    assert "budget" in evidence

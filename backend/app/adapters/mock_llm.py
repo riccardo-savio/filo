@@ -36,6 +36,10 @@ _STOPWORDS = frozenset({
 
 _ITEM_LINE = re.compile(r'^- id=(\S+) title="(.*)" description="(.*)"$', re.MULTILINE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+# Evidence is quoted in the UI: keep it to a short excerpt even when the
+# transcript has no punctuation (e.g. Chrome's speech recognition).
+EVIDENCE_MAX_CHARS = 200
+_CONTEXT_CHARS = 60
 
 
 def _stems(text: str) -> set[str]:
@@ -46,6 +50,27 @@ def _stems(text: str) -> set[str]:
         for token in re.findall(r"[a-z]+", ascii_only)
         if len(token) >= _MIN_TOKEN_LEN and token not in _STOPWORDS
     }
+
+
+def _excerpt(sentence: str, keywords: set[str]) -> str:
+    """Cut ``sentence`` to a window starting shortly before the first keyword."""
+    if len(sentence) <= EVIDENCE_MAX_CHARS:
+        return sentence
+    words = list(re.finditer(r"\S+", sentence))
+    hit = next((w for w in words if _stems(w.group()) & keywords), words[0])
+    first = next(w for w in words if w.end() > hit.start() - _CONTEXT_CHARS)
+    budget = EVIDENCE_MAX_CHARS - 2  # room for the ellipses
+    kept = [
+        w
+        for w in words
+        if first.start() <= w.start() and w.end() - first.start() <= budget
+    ]
+    if not kept:  # a single word longer than the limit
+        return sentence[first.start() : first.start() + budget] + "…"
+    text = sentence[kept[0].start() : kept[-1].end()]
+    prefix = "…" if kept[0].start() > 0 else ""
+    suffix = "…" if kept[-1].end() < len(sentence) else ""
+    return prefix + text + suffix
 
 
 def _classify(user_prompt: str) -> dict[str, Any]:
@@ -73,7 +98,7 @@ def _classify(user_prompt: str) -> dict[str, Any]:
             {
                 "item_id": item_id,
                 "level": "discussed" if score >= DISCUSSED_SCORE else "candidate",
-                "evidence": evidence,
+                "evidence": _excerpt(evidence, named or matched),
             }
         )
     return {"touched_items": touched}
