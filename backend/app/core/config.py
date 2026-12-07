@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     transcription_model: str = "voxtral-mini-3b"
     transcription_api_key: str = ""
 
+    # "openai": any OpenAI-compatible chat-completions server (settings
+    # below). "mock": deterministic keyword matcher, no server needed.
+    llm_provider: Literal["openai", "mock"] = "openai"
     llm_api_url: str = "http://localhost:8002/v1"
     llm_model: str = "gpt-oss-120b"
     llm_api_key: str = ""

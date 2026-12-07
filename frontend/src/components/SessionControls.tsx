@@ -61,6 +61,7 @@ export function SessionControls({
               Scheda Chrome (con 'Condividi audio scheda')
             </option>
             <option value="chrome">Microfono – trascrizione di Chrome</option>
+            <option value="demo">Demo (trascrizione simulata)</option>
           </select>
         </label>
         {recording ? (
