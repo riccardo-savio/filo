@@ -1,102 +1,131 @@
 # filo
 
-Real-time meeting topic tracker (PoC). The browser captures meeting audio,
-the backend transcribes it live with **Voxtral Mini 3B** and runs a
-classifier on **gpt-oss-120b** that marks topics off a user-defined
-checklist as they come up in conversation.
+[![CI](https://github.com/riccardo-savio/filo/actions/workflows/ci.yml/badge.svg)](https://github.com/riccardo-savio/filo/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Italian-only, single-user, local-only. Not production-ready.
+**Keep a meeting on track without taking notes.** Filo listens to an Italian
+meeting, transcribes it live and ticks topics off your checklist as they come
+up, so you can see at a glance what's still left to cover.
+
+![Filo following a scripted sales call](docs/assets/demo.gif)
+
+> Proof of concept: Italian-only, single-user, local-only, no auth.
 
 ---
 
-## Architecture
+## Try it in two minutes (no model needed)
+
+The **mock LLM** and the **demo source** let you run Filo end to end without
+any speech or language model:
+
+```bash
+# terminal 1 — backend (Python 3.11+, uv)
+cd backend
+uv sync --extra dev
+LLM_PROVIDER=mock uv run uvicorn app.main:app --port 8000
+
+# terminal 2 — frontend (Node 20+)
+cd frontend
+npm install
+npm run dev
+```
+
+Open <http://localhost:5173>, pick the **Prima call commerciale** template,
+click **Crea sessione**, choose **Demo (trascrizione simulata)** as the source
+and press **Avvia**. A scripted sales call plays in; the checklist fills in on
+its own, and items the classifier is unsure about wait for you to confirm.
+
+---
+
+## How it works
 
 ```
 Browser (React + Vite + TS)
-  ├─ MediaRecorder (WebM/Opus, 3s slices)
+  ├─ audio source: mic / tab (3 s WebM/Opus clips, 2 s overlap)
+  │               or Chrome speech recognition / scripted demo (text)
   └─ WebSocket ──▶ FastAPI backend
                     │
-                    ├─ AudioIngest → VoxtralAdapter (transcription)
-                    ├─ TranscriptBuffer (90s sliding window)
-                    ├─ TopicClassifier (asyncio task, 25s period)
-                    │     └─ GptOssAdapter (chat completions, JSON mode)
-                    └─ WebSocket push: transcript deltas + checklist deltas
+                    ├─ audio queue → transcription adapter (bounded, FIFO)
+                    ├─ TranscriptBuffer (overlap-deduped, sliding window)
+                    ├─ periodic LLM cycles (asyncio tasks)
+                    │    ├─ classifier  — which open topics were discussed?
+                    │    ├─ corrector   — polish the transcript tail
+                    │    └─ extractor   — suggest topics that aren't on the list
+                    └─ WebSocket push: transcript, checklist, suggestions
 ```
 
-Checklist items move between three states:
+A cycle is skipped when too few new words arrived since the last one, so a
+quiet meeting costs nothing.
 
-| State       | Set by                                              |
-|-------------|-----------------------------------------------------|
-| `open`      | initial, or user un-discusses, or user rejects      |
-| `candidate` | classifier at 0.6 ≤ confidence < 0.85               |
-| `discussed` | classifier at confidence ≥ 0.85, or user confirms   |
+### Checklist states
 
-Rejected candidates return to `open` with a 2-cycle cooldown (~50s) before
-the classifier is allowed to flag them again.
+![Live session: discussed items in green, candidates waiting for confirmation in amber](docs/assets/live-session.jpg)
 
-Both external services are wrapped in small adapter classes
-(`backend/app/adapters/{transcription,llm}.py`): they speak the OpenAI
-request/response shapes, so any OpenAI-compatible server works and the HTTP
-contract can be adapted in one place.
+| State       | Set by                                                         |
+|-------------|----------------------------------------------------------------|
+| `open`      | initial; user rejects a candidate; user re-opens an item       |
+| `candidate` | classifier, when the topic was touched but not clearly covered |
+| `discussed` | classifier, when clearly covered; or user confirms / marks it  |
+
+The classifier answers with a categorical `level` (`discussed` or
+`candidate`) plus a verbatim evidence quote, never a numeric score. Only the
+user moves an item out of `candidate`: confirming marks it discussed,
+rejecting sends it back to `open` with a cooldown (`REJECT_COOLDOWN_CYCLES`)
+during which the classifier may not flag it again. Re-opening a discussed
+item makes it eligible again immediately.
+
+### Model servers
+
+Both external calls go through small adapters
+(`backend/app/adapters/{transcription,llm}.py`) that speak the OpenAI API, so
+any OpenAI-compatible server works: LM Studio, Ollama, vLLM, OpenAI.
+Defaults are Voxtral Mini 3B for transcription and gpt-oss-120b for the LLM.
+On any HTTP failure the adapters log a warning and return nothing, so the
+session keeps running.
+
+Without a transcription server you can still use the **Chrome speech
+recognition** source (microphone transcribed by the browser) or the demo.
 
 ---
 
-## Prerequisites
+## Configuration
 
-- Python 3.11+
-- Node 20+ with npm
-- A browser with `MediaRecorder` + `getUserMedia` (Chrome/Edge/Firefox).
-  Sharing a tab's audio additionally requires `getDisplayMedia`.
-- Running Voxtral Mini 3B and gpt-oss-120b services exposing OpenAI-compatible
-  endpoints (configurable via env vars — see below). For quick UI testing
-  without them, the adapters log warnings and return empty strings on HTTP
-  failures, so the rest of the system stays up.
+Copy `backend/.env.example` to `backend/.env`; it has ready-made profiles for
+LM Studio, Ollama and OpenAI.
 
----
+| Variable                   | Default                    | Purpose                                                         |
+|----------------------------|----------------------------|-----------------------------------------------------------------|
+| `LLM_PROVIDER`             | `openai`                   | `openai` (any compatible server) or `mock` (no server)          |
+| `LLM_API_URL`              | `http://localhost:8002/v1` | Chat-completions base URL, including `/v1`                      |
+| `LLM_MODEL`                | `gpt-oss-120b`             | `model` sent to the LLM                                         |
+| `LLM_API_KEY`              | *(empty)*                  | Optional bearer token                                           |
+| `LLM_JSON_MODE`            | `json_object`              | `json_object` (vLLM, OpenAI), `json_schema` (LM Studio), `none` |
+| `LLM_REASONING_EFFORT`     | *(empty)*                  | Sent as `reasoning_effort` when set (gpt-oss: low/medium/high)  |
+| `LLM_TIMEOUT_S`            | `30`                       | LLM request timeout (raise it for local servers' cold start)    |
+| `TRANSCRIPTION_API_URL`    | `http://localhost:8001/v1` | Transcription base URL, including `/v1`                         |
+| `TRANSCRIPTION_MODEL`      | `voxtral-mini-3b`          | `model` sent to the transcription API                           |
+| `TRANSCRIPTION_API_KEY`    | *(empty)*                  | Optional bearer token                                           |
+| `CLASSIFIER_PERIOD_S`      | `12`                       | Seconds between classifier cycles                               |
+| `CLASSIFIER_MIN_NEW_WORDS` | `20`                       | Skip a classifier cycle below this many new words               |
+| `CLASSIFIER_WINDOW_S`      | `90`                       | Transcript window (seconds) the classifier sees                 |
+| `REJECT_COOLDOWN_CYCLES`   | `2`                        | Classifier cycles a rejected candidate is ignored               |
+| `CORRECTOR_PERIOD_S`       | `12`                       | Seconds between transcript-polish cycles                        |
+| `CORRECTOR_WINDOW_CHARS`   | `800`                      | Characters of transcript tail the corrector rewrites            |
+| `CORRECTOR_MIN_NEW_WORDS`  | `15`                       | Skip a corrector cycle below this many new words                |
+| `EXTRACTOR_PERIOD_S`       | `30`                       | Seconds between topic-suggestion cycles                         |
+| `EXTRACTOR_WINDOW_S`       | `120`                      | Transcript window (seconds) the extractor sees                  |
+| `EXTRACTOR_MIN_NEW_WORDS`  | `40`                       | Skip an extractor cycle below this many new words               |
+| `DEV_LOG_TO_WS`            | `true`                     | Stream internal events to the UI's dev log pane                 |
+| `DATABASE_URL`             | `sqlite:///./filo.db`      | SQLAlchemy URL                                                  |
+| `CORS_ORIGINS`             | `http://localhost:5173`    | Comma-separated allowed origins                                 |
 
-## Setup
-
-### Backend
-
-```bash
-cd backend
-uv sync --extra dev       # or: python3.11 -m venv .venv && pip install -e ".[dev]"
-cp .env.example .env      # edit as needed
-```
-
-### Frontend
-
-```bash
-cd frontend
-npm install
-cp .env.example .env      # usually not needed — Vite proxies /api and /ws
-```
-
----
-
-## Run
-
-In two terminals:
-
-```bash
-# terminal 1
-cd backend
-uv run uvicorn app.main:app --reload --port 8000
-```
-
-```bash
-# terminal 2
-cd frontend
-npm run dev    # serves at http://localhost:5173
-```
-
-Open <http://localhost:5173>. Pick the seeded "Prima call commerciale"
-template (or start from scratch), click **Avvia**, grant mic permission,
-and start speaking Italian — transcript and checklist updates appear live.
+Frontend: `VITE_BACKEND_ORIGIN` optionally overrides the backend origin; by
+default Vite proxies `/api` and `/ws` to `127.0.0.1:8000` (change the port
+with `FILO_BACKEND_PORT`).
 
 ---
 
-## Tests and checks
+## Development
 
 ```bash
 cd backend
@@ -106,6 +135,7 @@ uv run ruff format .      # format
 uv run mypy               # strict type-check
 
 cd frontend
+npm test                  # Vitest
 npm run lint              # ESLint
 npm run format            # Prettier
 npm run build             # type-check + bundle
@@ -113,87 +143,44 @@ npm run build             # type-check + bundle
 
 CI runs all of the above on every push and pull request.
 
-The suite focuses on `ClassifierRules`: confidence thresholds, cooldown
-decrement, already-covered items never re-flagged, malformed LLM output is
-a no-op. The LLM adapter is not hit.
+The backend tests cover the classifier state machine, the manual item
+transitions, tolerant parsing of LLM output, the transcript buffer, the
+runtime's audio queue and timer loops, the mock LLM, and the REST and
+WebSocket endpoints against a throwaway SQLite database. They never call a
+real model: external services are replaced by in-memory fakes.
 
----
-
-## Configuration
-
-### Backend — `backend/.env`
-
-| Variable                     | Default                      | Purpose                                                  |
-|------------------------------|------------------------------|----------------------------------------------------------|
-| `TRANSCRIPTION_API_URL`      | `http://localhost:8001`      | Base URL of the Voxtral-compatible endpoint              |
-| `TRANSCRIPTION_MODEL`        | `voxtral-mini-3b`            | `model` field sent to the transcription API              |
-| `TRANSCRIPTION_API_KEY`      | *(empty)*                    | Optional bearer token                                    |
-| `LLM_API_URL`                | `http://localhost:8002`      | Base URL of the gpt-oss chat-completions endpoint        |
-| `LLM_MODEL`                  | `gpt-oss-120b`               | `model` field sent to the LLM                            |
-| `LLM_API_KEY`                | *(empty)*                    | Optional bearer token                                    |
-| `CLASSIFIER_PERIOD_S`        | `25`                         | Seconds between classifier runs                          |
-| `CLASSIFIER_MIN_NEW_WORDS`   | `50`                         | Skip a cycle if fewer new words arrived since last run   |
-| `CLASSIFIER_WINDOW_S`        | `90`                         | Transcript window length (seconds) sent to the LLM       |
-| `CONF_DISCUSS`               | `0.85`                       | ≥ this → auto-mark `discussed`                           |
-| `CONF_CANDIDATE`             | `0.6`                        | ≥ this (but < `CONF_DISCUSS`) → mark `candidate`         |
-| `REJECT_COOLDOWN_CYCLES`     | `2`                          | Cycles a rejected item is excluded from classification   |
-| `DATABASE_URL`               | `sqlite:///./filo.db`        | SQLAlchemy URL                                           |
-| `CORS_ORIGINS`               | `http://localhost:5173`      | Comma-separated allowed origins                          |
-
-### Frontend — `frontend/.env`
-
-| Variable               | Purpose                                                        |
-|------------------------|----------------------------------------------------------------|
-| `VITE_BACKEND_ORIGIN`  | Optional override for the backend origin (rare in dev)         |
-
----
-
-## Project layout
+### Project layout
 
 ```
-backend/
-  app/
-    main.py                # FastAPI entry + CORS + lifespan
-    api/
-      sessions.py          # REST: sessions, templates, manual item toggles
-      ws.py                # WebSocket: audio frames in, deltas out
-    core/
-      config.py            # pydantic-settings
-      db.py                # SQLAlchemy engine + SessionLocal + init
-      logging.py           # structured logging config
-    models/                # ORM models: Session, ChecklistItem, Template
-    schemas/               # Pydantic DTOs
-    services/
-      transcript_buffer.py # sliding-window transcript store
-      topic_classifier.py  # pure ClassifierRules (unit-tested here)
-      session_runtime.py   # per-session runtime + classifier loop
-      session_manager.py   # single-active-session singleton
-    adapters/
-      transcription.py     # VoxtralAdapter (swap here for real contract)
-      llm.py               # GptOssAdapter (swap here for real contract)
-    prompts/
-      classifier.py        # SYSTEM_PROMPT + FEW_SHOT_EXAMPLES + build_messages
-    seeds/
-      templates.py         # "Prima call commerciale"
-  tests/
-    test_classifier_rules.py
+backend/app/
+  main.py                  FastAPI app, CORS, lifespan (DB init + seeds)
+  api/sessions.py          REST: sessions, templates, item actions, suggestions
+  api/ws.py                WebSocket: audio / text in, live updates out
+  adapters/                OpenAI-compatible transcription + chat clients,
+                           deterministic mock LLM, provider factory
+  core/                    settings, SQLAlchemy engine, logging
+  models/, schemas/        ORM models and Pydantic DTOs (schemas/llm.py: LLM output)
+  prompts/                 classifier, corrector and extractor prompts
+  services/
+    topic_classifier.py    ClassifierRules: pure state machine over LLM output
+    item_transitions.py    confirm / reject / toggle rules
+    session_runtime.py     per-session audio queue, LLM cycles, broadcasts
+    session_manager.py     single-active-session registry
+    transcript_buffer.py   overlap-deduped transcript + sliding windows
+    suggestions.py         in-memory pool of suggested topics
+    checklist_store.py     DB helpers shared by API and runtime
+  seeds/templates.py       default checklist templates
 
-frontend/
-  src/
-    components/{Checklist,Transcript,SessionControls,TemplatePicker}.tsx
-    hooks/{useAudioCapture,useSessionSocket}.ts
-    pages/{PreSession,LiveSession}.tsx
-    lib/{api,types}.ts
-    App.tsx
-    main.tsx
+frontend/src/
+  pages/                   PreSession (setup), LiveSession (live view)
+  components/              Checklist, Suggestions, Transcript, controls, dev log
+  hooks/                   audio capture, Chrome speech, demo script, WebSocket
+  state/liveSession.ts     reducer for server-driven live state
+  lib/                     REST client, WS event parsing, types, demo script
 ```
 
 ---
 
-## Known fill-in-later
+## License
 
-- The exact shape of the Voxtral and gpt-oss HTTP requests. All HTTP is
-  localized inside the two adapter files above — swapping in a real contract
-  does not ripple through the rest of the code.
-- Few-shot examples in `backend/app/prompts/classifier.py` are a first draft
-  and will benefit from iteration against real meeting recordings.
+[MIT](LICENSE)
