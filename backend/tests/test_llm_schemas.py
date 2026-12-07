@@ -101,3 +101,40 @@ def test_corrector_returns_cleaned_text() -> None:
 
     assert parsed is not None
     assert parsed.cleaned == "Buongiorno a tutti."
+
+
+def test_extractor_null_lists_are_treated_as_empty() -> None:
+    result = parse_extractor(
+        {
+            "obsolete": None,
+            "new": [{"title": "CRM", "evidence": "usiamo Excel", "confidence": "high"}],
+        }
+    )
+
+    assert result is not None
+    response, _ = result
+    assert response.obsolete == []
+    assert [s.title for s in response.new] == ["CRM"]
+
+
+def test_extractor_null_optional_fields_keep_the_suggestion() -> None:
+    result = parse_extractor(
+        {
+            "new": [
+                {
+                    "title": "CRM",
+                    "description": None,
+                    "rationale": None,
+                    "evidence": "usiamo Excel",
+                    "confidence": "medium",
+                }
+            ]
+        }
+    )
+
+    assert result is not None
+    response, drops = result
+    assert len(response.new) == 1
+    assert response.new[0].rationale == ""
+    assert response.new[0].description is None
+    assert drops == ExtractorDrops(low_confidence=0, invalid=0)

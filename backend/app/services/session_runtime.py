@@ -354,7 +354,7 @@ class SessionRuntime:
         if drops.low_confidence:
             dropped_notes.append(f"{drops.low_confidence} low confidence")
         if drops.invalid:
-            dropped_notes.append(f"{drops.invalid} malformed/missing evidence")
+            dropped_notes.append(f"{drops.invalid} malformed (e.g. no evidence)")
         dropped_str = f" (dropped {', '.join(dropped_notes)})" if dropped_notes else ""
 
         await self._dev_log(

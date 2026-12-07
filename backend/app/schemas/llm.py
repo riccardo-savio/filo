@@ -26,6 +26,15 @@ def _blank_to_none(v: object) -> object:
     return v
 
 
+def _optional_text(v: object) -> object:
+    """Optional free text: anything that isn't non-blank text means "absent"."""
+    return v if isinstance(v, str) and v.strip() else None
+
+
+def _text_or_empty(v: object) -> str:
+    return v if isinstance(v, str) else ""
+
+
 def _strip_required(v: object) -> object:
     if isinstance(v, str):
         v = v.strip()
@@ -69,7 +78,9 @@ class NewSuggestion(BaseModel):
     confidence: Literal["high", "medium", "low"]
 
     _required = field_validator("title", "evidence", mode="before")(_strip_required)
-    _description = field_validator("description", mode="before")(_blank_to_none)
+    # Local models often emit null for optional fields: keep the suggestion.
+    _description = field_validator("description", mode="before")(_optional_text)
+    _rationale = field_validator("rationale", mode="before")(_text_or_empty)
 
 
 class ExtractorResponse(BaseModel):
@@ -101,7 +112,9 @@ def _valid_entries(raw: list[Any], model: type[_M]) -> tuple[list[_M], int]:
 
 
 def _list_field(raw: dict[str, Any], key: str, *, required: bool) -> list[Any] | None:
-    value = raw.get(key, None if required else [])
+    value = raw.get(key)
+    if value is None and not required:
+        return []
     if not isinstance(value, list):
         log.warning("llm response field %r is not a list", key)
         return None
