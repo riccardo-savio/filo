@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as OrmSession
 
-from app.models.checklist_item import ChecklistItem
+from app.models.checklist_item import ChecklistItem, ItemState
 from app.schemas.checklist import ChecklistItemOut
 from app.services.topic_classifier import ItemSnapshot, ItemUpdate
 
@@ -50,10 +50,13 @@ def apply_updates(db: OrmSession, updates: list[ItemUpdate]) -> None:
         row = db.get(ChecklistItem, u.id)
         if row is None:
             continue
-        if u.state is not None:
+        # The LLM call ran on a snapshot: if the user confirmed, rejected or
+        # toggled the item meanwhile, their action wins over the classifier.
+        still_eligible = row.state == ItemState.OPEN and row.cooldown_cycles == 0
+        if u.state is not None and still_eligible:
             row.state = u.state
-        if u.evidence is not None:
-            row.evidence = u.evidence
+            if u.evidence is not None:
+                row.evidence = u.evidence
         if u.cooldown_cycles is not None:
             row.cooldown_cycles = u.cooldown_cycles
     db.commit()
