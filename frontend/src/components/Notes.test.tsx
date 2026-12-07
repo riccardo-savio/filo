@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -210,5 +210,119 @@ describe("Notes errors", () => {
     expect(onError).toHaveBeenCalledWith("Salvataggio appunti non riuscito");
     expect(await screen.findByText("non salvato")).toBeTruthy();
     expect(screen.getByDisplayValue("Primo!")).toBeTruthy();
+  });
+});
+
+describe("Notes drafts", () => {
+  const withBlocks = (blocks: NoteSection["blocks"]): NoteSection[] => [
+    { ...sections()[0], blocks },
+  ];
+
+  it("keeps an unsaved draft when the server text changes", async () => {
+    vi.mocked(api.patchBlock).mockRejectedValueOnce(new Error("boom"));
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <Notes sessionId="x" sections={sections()} readOnly={false} />,
+    );
+    await user.type(screen.getByDisplayValue("Primo"), "!");
+    await user.tab();
+    await screen.findByText("non salvato");
+
+    rerender(
+      <Notes
+        sessionId="x"
+        sections={sections("Dal server")}
+        readOnly={false}
+      />,
+    );
+
+    expect(screen.getByDisplayValue("Primo!")).toBeTruthy();
+    expect(screen.getByText("non salvato")).toBeTruthy();
+  });
+
+  it("clears non salvato when the draft is reverted to the server text", async () => {
+    vi.mocked(api.patchBlock).mockRejectedValueOnce(new Error("boom"));
+    const user = userEvent.setup();
+    render(<Notes sessionId="x" sections={sections()} readOnly={false} />);
+    const input = screen.getByDisplayValue("Primo");
+    await user.type(input, "!");
+    await user.tab();
+    await screen.findByText("non salvato");
+
+    await user.type(input, "{Backspace}");
+
+    expect(screen.queryByText("non salvato")).toBeNull();
+    await user.tab();
+    expect(api.patchBlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-adds a focused draft when the LLM deletes its row", async () => {
+    vi.mocked(api.addBlock).mockResolvedValueOnce({
+      id: "b9",
+      text: "Primo!",
+      author: "user",
+      order: 1,
+    });
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <Notes sessionId="x" sections={sections()} readOnly={false} />,
+    );
+    await user.type(screen.getByDisplayValue("Primo"), "!");
+
+    rerender(
+      <Notes sessionId="x" sections={withBlocks([])} readOnly={false} />,
+    );
+
+    expect(api.addBlock).toHaveBeenCalledTimes(1);
+    expect(api.addBlock).toHaveBeenCalledWith("x", "s1", "Primo!");
+    expect(screen.getByText("Primo!")).toBeTruthy();
+    expect(api.patchBlock).not.toHaveBeenCalled();
+
+    rerender(
+      <Notes
+        sessionId="x"
+        sections={withBlocks([
+          { id: "b9", text: "Primo!", author: "user", order: 0 },
+        ])}
+        readOnly={false}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByText("Primo!")).toBeNull());
+    expect(screen.getByDisplayValue("Primo!")).toBeTruthy();
+    expect(api.addBlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-adds an unsaved draft when the LLM deletes its row", async () => {
+    vi.mocked(api.patchBlock).mockRejectedValueOnce(new Error("boom"));
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <Notes sessionId="x" sections={sections()} readOnly={false} />,
+    );
+    await user.type(screen.getByDisplayValue("Primo"), "!");
+    await user.tab();
+    await screen.findByText("non salvato");
+
+    rerender(
+      <Notes sessionId="x" sections={withBlocks([])} readOnly={false} />,
+    );
+
+    expect(api.addBlock).toHaveBeenCalledWith("x", "s1", "Primo!");
+    expect(screen.getByText("Primo!")).toBeTruthy();
+  });
+
+  it("does not re-add a row the user deleted", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <Notes sessionId="x" sections={sections()} readOnly={false} />,
+    );
+    await user.type(screen.getByDisplayValue("Primo"), "!");
+    await user.click(screen.getByRole("button", { name: "Elimina riga" }));
+
+    rerender(
+      <Notes sessionId="x" sections={withBlocks([])} readOnly={false} />,
+    );
+
+    expect(api.deleteBlock).toHaveBeenCalledWith("b1");
+    expect(api.addBlock).not.toHaveBeenCalled();
   });
 });

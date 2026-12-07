@@ -16,6 +16,23 @@ const SAVE_ERROR = "Salvataggio appunti non riuscito";
 
 type Save = (p: Promise<unknown>) => Promise<boolean>;
 
+/** Text typed into a row and not saved yet (focused, or "non salvato"). */
+interface Draft {
+  text: string;
+  focused: boolean;
+}
+type ReportDraft = (draft: Draft | null) => void;
+
+/** A draft whose row the LLM deleted, re-added as a new user block. */
+interface Recovered {
+  key: string;
+  sectionId: string;
+  text: string;
+  /** Set once the new block is saved; the entry goes when it shows up. */
+  blockId?: string;
+  failed?: boolean;
+}
+
 const FRESH_MS = 4000;
 
 export function Notes({ sessionId, sections, readOnly, onError }: Props) {
@@ -34,6 +51,49 @@ export function Notes({ sessionId, sections, readOnly, onError }: Props) {
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const seen = useRef<Set<string> | null>(null);
   const timers = useRef<number[]>([]);
+  // Unsaved drafts by block id, with the section their row was in.
+  const drafts = useRef(new Map<string, Draft & { sectionId: string }>());
+  const [recovered, setRecovered] = useState<Recovered[]>([]);
+
+  function reportDraft(blockId: string, sectionId: string, d: Draft | null) {
+    if (d) drafts.current.set(blockId, { ...d, sectionId });
+    else drafts.current.delete(blockId);
+  }
+
+  // The LLM may delete one of its blocks (merging it into another) while the
+  // user has unsaved text in it: re-add that text as a new user block.
+  useEffect(() => {
+    const present = new Set(sections.flatMap((s) => s.blocks.map((b) => b.id)));
+    for (const [id, d] of drafts.current) {
+      if (present.has(id)) continue;
+      drafts.current.delete(id);
+      const key = `recovered-${id}`;
+      setRecovered((prev) => [
+        ...prev,
+        { key, sectionId: d.sectionId, text: d.text },
+      ]);
+      let created: NoteBlock | undefined;
+      void save(
+        api.addBlock(sessionId, d.sectionId, d.text).then((b) => {
+          created = b;
+        }),
+      ).then((ok) => {
+        const blockId = ok ? created?.id : undefined;
+        if (blockId && d.focused) setFocusId(blockId);
+        setRecovered((prev) =>
+          prev.map((r) =>
+            r.key === key ? { ...r, blockId, failed: !blockId } : r,
+          ),
+        );
+      });
+    }
+    setRecovered((prev) => {
+      const next = prev.filter((r) => !r.blockId || !present.has(r.blockId));
+      return next.length === prev.length ? prev : next;
+    });
+    // `save` is recreated every render; only new server notes matter here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sections]);
 
   // Mark LLM blocks that appeared since the previous render as "nuovo".
   useEffect(() => {
@@ -112,6 +172,12 @@ export function Notes({ sessionId, sections, readOnly, onError }: Props) {
           onDrop={drop}
           onDragEnd={() => setDragged(null)}
           save={save}
+          recovered={recovered.filter(
+            (r) =>
+              r.sectionId === s.id &&
+              !(r.blockId && s.blocks.some((b) => b.id === r.blockId)),
+          )}
+          reportDraft={(blockId, d) => reportDraft(blockId, s.id, d)}
         />
       ))}
       {addingSection ? (
@@ -157,6 +223,8 @@ interface SectionProps {
   ) => void;
   onDragEnd: () => void;
   save: Save;
+  recovered: Recovered[];
+  reportDraft: (blockId: string, draft: Draft | null) => void;
 }
 
 function SectionView({
@@ -170,6 +238,8 @@ function SectionView({
   onDrop,
   onDragEnd,
   save,
+  recovered,
+  reportDraft,
 }: SectionProps) {
   // The draft is tied to the server title it was typed over; once the server
   // title changes the draft is stale and ignored.
@@ -232,7 +302,16 @@ function SectionView({
             onDrop={(e) => onDrop(e, b.id, section.id)}
             onDragEnd={onDragEnd}
             save={save}
+            reportDraft={(d) => reportDraft(b.id, d)}
           />
+        ))}
+        {recovered.map((r) => (
+          <li key={r.key} className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 px-2 py-1 text-sm">{r.text}</span>
+            {r.failed && (
+              <span className="text-xs text-red-600">non salvato</span>
+            )}
+          </li>
         ))}
         {adding && (
           <li>
@@ -268,6 +347,7 @@ interface BlockRowProps {
   onDrop: (e: React.DragEvent) => void;
   onDragEnd: () => void;
   save: Save;
+  reportDraft: ReportDraft;
 }
 
 function BlockRow({
@@ -279,18 +359,35 @@ function BlockRow({
   onDrop,
   onDragEnd,
   save,
+  reportDraft,
 }: BlockRowProps) {
   const [draft, setDraft] = useState<string | null>(null);
-  const [unsaved, setUnsaved] = useState(false);
+  const [unsaved, setUnsavedState] = useState(false);
   const focused = useRef(false);
+  // Mirrors `unsaved` for the effect below, which runs on server text only.
+  const unsavedRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Adopt server text unless the user is typing in this row.
+  function setUnsaved(value: boolean) {
+    unsavedRef.current = value;
+    setUnsavedState(value);
+  }
+
+  // Tell the parent about text not saved yet, so it can be re-added if the
+  // LLM deletes this row.
+  function report(text: string | null, isFocused: boolean) {
+    const trimmed = text?.trim();
+    reportDraft(
+      trimmed && trimmed !== block.text
+        ? { text: trimmed, focused: isFocused }
+        : null,
+    );
+  }
+
+  // Adopt server text unless the user is typing in this row or its draft
+  // failed to save: an unsaved draft stays until saved or reverted.
   useEffect(() => {
-    if (!focused.current) {
-      setDraft(null);
-      setUnsaved(false);
-    }
+    if (!focused.current && !unsavedRef.current) setDraft(null);
   }, [block.text]);
 
   useEffect(() => {
@@ -305,11 +402,17 @@ function BlockRow({
     if (draft === null) return;
     const text = draft.trim();
     if (text && text !== block.text) {
+      report(text, false);
       setUnsaved(false);
       void save(api.patchBlock(block.id, { text })).then((ok) => {
-        if (!ok) setUnsaved(true);
+        if (ok) reportDraft(null);
+        else setUnsaved(true);
       });
-    } else setDraft(null);
+    } else {
+      setDraft(null);
+      setUnsaved(false);
+      reportDraft(null);
+    }
   }
 
   return (
@@ -335,7 +438,12 @@ function BlockRow({
         onFocus={() => {
           focused.current = true;
         }}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          const value = e.target.value;
+          setDraft(value);
+          report(value, true);
+          if (value.trim() === block.text) setUnsaved(false);
+        }}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
@@ -359,7 +467,10 @@ function BlockRow({
         type="button"
         aria-label="Elimina riga"
         className="text-slate-400 hover:text-red-600"
-        onClick={() => void save(api.deleteBlock(block.id))}
+        onClick={() => {
+          reportDraft(null);
+          void save(api.deleteBlock(block.id));
+        }}
       >
         ×
       </button>
