@@ -2,7 +2,7 @@
 Database helpers for checklist items, shared by the API and the runtime.
 
 The functions taking an ``OrmSession`` compose inside a caller's session.
-The ``load_*`` / ``save_*`` / ``finalize_session`` wrappers open their own
+The ``load_*`` / ``save_*`` / ``pause_session`` wrappers open their own
 short-lived session: they are what async code hands to ``asyncio.to_thread``
 so the blocking SQLite I/O never runs on the event loop.
 """
@@ -97,11 +97,27 @@ def load_serialized(session_id: str) -> list[dict[str, Any]]:
         return serialize_items(db, session_id)
 
 
-def finalize_session(session_id: str, transcript: str) -> None:
-    """Persist the final transcript and mark the session as ended."""
+def pause_session(session_id: str, transcript: str) -> None:
+    """Persist the transcript so far; the session stays open for a resume."""
     with SessionLocal() as db:
         sess = db.get(SessionModel, session_id)
         if sess is not None:
             sess.transcript = transcript
-            sess.ended_at = datetime.now(UTC)
             db.commit()
+
+
+def load_transcript(session_id: str) -> str:
+    with SessionLocal() as db:
+        sess = db.get(SessionModel, session_id)
+        return (sess.transcript or "") if sess is not None else ""
+
+
+def mark_ended(session_id: str) -> bool:
+    """Set ``ended_at`` if unset. True only when this call set it."""
+    with SessionLocal() as db:
+        sess = db.get(SessionModel, session_id)
+        if sess is None or sess.ended_at is not None:
+            return False
+        sess.ended_at = datetime.now(UTC)
+        db.commit()
+        return True

@@ -8,7 +8,8 @@ PoC simplifications:
   (`classifier_period_s`), the transcript corrector (`corrector_period_s`)
   and the topic extractor (`extractor_period_s`).
 - DB is the source of truth for checklist state. Transcript stays in memory
-  until the session ends, then is flushed to the session row.
+  while the session is live and is flushed to the session row when the runtime
+  stops (a disconnect only pauses: the next connection reloads it).
 """
 
 from __future__ import annotations
@@ -28,9 +29,10 @@ from app.prompts import extractor as extractor_prompt
 from app.prompts.classifier import OpenItemForPrompt, build_messages
 from app.schemas.llm import parse_corrector, parse_extractor
 from app.services.checklist_store import (
-    finalize_session,
     load_serialized,
     load_snapshot,
+    load_transcript,
+    pause_session,
     save_updates,
 )
 from app.services.suggestions import Suggestion, SuggestionStore
@@ -76,11 +78,29 @@ class SessionRuntime:
         )
         self.suggestions = SuggestionStore()
         self._stopped = asyncio.Event()
+        self._stop_lock = asyncio.Lock()
+        self._stop_done = False
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped.is_set()
+
+    async def wait_stopped(self) -> None:
+        await self._stopped.wait()
 
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
         log.info("session %s runtime starting", self.session_id)
+        saved = await asyncio.to_thread(load_transcript, self.session_id)
+        if saved.strip():
+            # Resuming: the saved text is history, not new speech, so it must
+            # not trigger any periodic cycle by itself.
+            self.buffer.append(saved)
+            total = self.buffer.total_words
+            self._last_classifier_words = total
+            self._last_corrector_words = total
+            self._last_extractor_words = total
         await self.broadcast_checklist()
         await self._broadcast_transcript()
         await self.broadcast_suggestions()
@@ -102,24 +122,32 @@ class SessionRuntime:
         )
 
     async def stop(self) -> None:
-        log.info("session %s runtime stopping", self.session_id)
-        self._stopped.set()
-        for task in (
-            self._audio_task,
-            self._classifier_task,
-            self._corrector_task,
-            self._extractor_task,
-        ):
-            if task is None:
-                continue
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-        await asyncio.to_thread(
-            finalize_session, self.session_id, self.buffer.display_text
-        )
-        await self.transcription.aclose()
-        await self.llm.aclose()
+        """Pause the session: stop the loops and save the transcript.
+
+        Idempotent: concurrent or repeated calls all wait for the one shutdown.
+        """
+        async with self._stop_lock:
+            if self._stop_done:
+                return
+            log.info("session %s runtime stopping", self.session_id)
+            self._stopped.set()
+            for task in (
+                self._audio_task,
+                self._classifier_task,
+                self._corrector_task,
+                self._extractor_task,
+            ):
+                if task is None:
+                    continue
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            await asyncio.to_thread(
+                pause_session, self.session_id, self.buffer.display_text
+            )
+            await self.transcription.aclose()
+            await self.llm.aclose()
+            self._stop_done = True
 
     async def _periodic(
         self, name: str, period: float, cycle: Callable[[], Awaitable[None]]
