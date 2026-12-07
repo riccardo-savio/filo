@@ -1,5 +1,6 @@
 import json
 import logging
+from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -28,7 +29,7 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
 
     await websocket.accept()
 
-    async def send(payload: dict) -> None:
+    async def send(payload: dict[str, Any]) -> None:
         try:
             await websocket.send_json(payload)
         except Exception:

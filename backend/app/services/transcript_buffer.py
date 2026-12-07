@@ -10,7 +10,9 @@ class _Segment:
 
 @dataclass
 class _Correction:
-    raw: str  # exact raw substring that was polished (a contiguous suffix of raw_text at capture time)
+    # Exact raw substring that was polished (a contiguous suffix of raw_text
+    # at capture time).
+    raw: str
     polished: str  # the LLM's cleaned version of `raw`
 
 

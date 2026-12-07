@@ -1,13 +1,19 @@
-from enum import Enum
+from __future__ import annotations
 
-from sqlalchemy import Float, ForeignKey, Integer, String, Text
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
 from sqlalchemy import Enum as SAEnum
+from sqlalchemy import Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
 
+if TYPE_CHECKING:
+    from app.models.session import Session
 
-class ItemState(str, Enum):
+
+class ItemState(StrEnum):
     OPEN = "open"
     CANDIDATE = "candidate"
     DISCUSSED = "discussed"
@@ -34,4 +40,4 @@ class ChecklistItem(Base):
     # again after a reject. 0 = eligible.
     cooldown_cycles: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
-    session: Mapped["Session"] = relationship("Session", back_populates="items")  # noqa: F821
+    session: Mapped[Session] = relationship("Session", back_populates="items")

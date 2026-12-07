@@ -12,15 +12,15 @@ PoC simplifications:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Awaitable, Callable
+import uuid
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.orm import Session as OrmSession
-
-import uuid
 
 from app.adapters.llm import LLMAdapter
 from app.adapters.transcription import TranscriptionAdapter
@@ -47,7 +47,7 @@ Sender = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 @contextmanager
-def _db_session():
+def _db_session() -> Iterator[OrmSession]:
     db = SessionLocal()
     try:
         yield db
@@ -72,9 +72,9 @@ class SessionRuntime:
         self._last_classifier_words = 0
         self._last_corrector_words = 0
         self._last_extractor_words = 0
-        self._classifier_task: asyncio.Task | None = None
-        self._corrector_task: asyncio.Task | None = None
-        self._extractor_task: asyncio.Task | None = None
+        self._classifier_task: asyncio.Task[None] | None = None
+        self._corrector_task: asyncio.Task[None] | None = None
+        self._extractor_task: asyncio.Task[None] | None = None
         self.suggestions = SuggestionStore()
         self._stopped = asyncio.Event()
 
@@ -100,15 +100,13 @@ class SessionRuntime:
             if task is None:
                 continue
             task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-            except (asyncio.CancelledError, Exception):
-                pass
         with _db_session() as db:
             sess = db.get(SessionModel, self.session_id)
             if sess is not None:
                 sess.transcript = self.buffer.display_text
-                sess.ended_at = datetime.now(timezone.utc)
+                sess.ended_at = datetime.now(UTC)
                 db.commit()
         await self.transcription.aclose()
         await self.llm.aclose()
@@ -131,7 +129,8 @@ class SessionRuntime:
         added = self.buffer.total_words - before_words
         await self._dev_log(
             "audio",
-            f"chunk +{added} words (raw {len(text)} chars, deduped {len(text.split()) - added} dup words)",
+            f"chunk +{added} words (raw {len(text)} chars, "
+            f"deduped {len(text.split()) - added} dup words)",
         )
         await self._broadcast_transcript()
 
@@ -144,7 +143,7 @@ class SessionRuntime:
                 try:
                     await asyncio.wait_for(self._stopped.wait(), timeout=period)
                     return
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
                 try:
                     await self._run_classifier_cycle()
@@ -183,7 +182,7 @@ class SessionRuntime:
         aliases = {f"i{n}": i.id for n, i in enumerate(eligible, start=1)}
         prompt_items = [
             OpenItemForPrompt(id=alias, title=i.title, description=i.description)
-            for alias, i in zip(aliases, eligible)
+            for alias, i in zip(aliases, eligible, strict=True)
         ]
         covered_titles = self.rules.already_covered_titles(items)
         messages = build_messages(prompt_items, covered_titles, window)
@@ -215,12 +214,10 @@ class SessionRuntime:
         updates = self.rules.apply_response(items, llm_response)
         if updates:
             await self._apply_and_broadcast(updates)
-            changed = [u for u in updates if u.state is not None]
-            if changed:
+            changes = [f"{u.id[:8]}→{u.state.value}" for u in updates if u.state]
+            if changes:
                 await self._dev_log(
-                    "classifier",
-                    "state changes: "
-                    + ", ".join(f"{u.id[:8]}→{u.state.value}" for u in changed),
+                    "classifier", "state changes: " + ", ".join(changes)
                 )
         self._last_classifier_words = self.buffer.total_words
 
@@ -281,7 +278,7 @@ class SessionRuntime:
                 try:
                     await asyncio.wait_for(self._stopped.wait(), timeout=period)
                     return
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
                 try:
                     await self._run_corrector_cycle()
@@ -344,7 +341,7 @@ class SessionRuntime:
                 try:
                     await asyncio.wait_for(self._stopped.wait(), timeout=period)
                     return
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
                 try:
                     await self._run_extractor_cycle()
@@ -368,7 +365,7 @@ class SessionRuntime:
             existing_titles = [r.title for r in rows]
 
         rejected = self.suggestions.rejected_norms()
-        active = self.suggestions.list()
+        active = self.suggestions.active()
         active_payload = [
             {
                 "id": s.id,
@@ -452,7 +449,7 @@ class SessionRuntime:
         await self._dev_log(
             "extractor",
             f"-{expired} obsolete, +{added} new{dropped_str}; "
-            f"total active: {len(self.suggestions.list())}",
+            f"total active: {len(self.suggestions.active())}",
         )
         if expired or added:
             await self.broadcast_suggestions()
@@ -467,7 +464,7 @@ class SessionRuntime:
                 evidence=s.evidence,
                 confidence=s.confidence,
             ).model_dump(mode="json")
-            for s in self.suggestions.list()
+            for s in self.suggestions.active()
         ]
         await self.send({"type": "suggestions_set", "suggestions": items})
 

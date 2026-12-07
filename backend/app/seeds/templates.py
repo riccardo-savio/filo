@@ -7,6 +7,7 @@ local tweaks aren't clobbered across restarts.
 
 import logging
 import uuid
+from typing import Any
 
 from app.core.db import SessionLocal
 from app.models.template import Template
@@ -14,7 +15,7 @@ from app.models.template import Template
 log = logging.getLogger(__name__)
 
 
-DEFAULT_TEMPLATES: list[dict] = [
+DEFAULT_TEMPLATES: list[dict[str, Any]] = [
     {
         "name": "Prima call commerciale",
         "items": [

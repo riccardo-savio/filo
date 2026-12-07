@@ -14,7 +14,7 @@ Each extractor cycle does TWO things in one call:
 """
 
 import json
-
+from typing import Any
 
 SYSTEM_PROMPT = """You maintain a small set of SUGGESTED checklist topics for a participant in a live Italian business meeting. Both your NEW suggestions and your decisions to mark earlier ones OBSOLETE must be explicitly grounded in the transcript.
 
@@ -131,7 +131,7 @@ def _format_existing(titles: list[str]) -> str:
     return "\n".join(f'- "{t}"' for t in titles) if titles else "(empty)"
 
 
-def _format_active(active: list[dict]) -> str:
+def _format_active(active: list[dict[str, Any]]) -> str:
     if not active:
         return "[]"
     return json.dumps(active, ensure_ascii=False, indent=2)
@@ -139,7 +139,7 @@ def _format_active(active: list[dict]) -> str:
 
 def build_messages(
     existing_titles: list[str],
-    active_suggestions: list[dict],
+    active_suggestions: list[dict[str, Any]],
     rejected_norms: list[str],
     transcript_window: str,
 ) -> list[dict[str, str]]:

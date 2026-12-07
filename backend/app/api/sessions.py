@@ -1,12 +1,11 @@
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from sqlalchemy import func
-from sqlalchemy.orm import Session as OrmSession
 
-from app.core.db import get_db
+from app.core.db import DbSession
 from app.models.checklist_item import ChecklistItem, ItemState
 from app.models.session import Session as SessionModel
 from app.models.template import Template
@@ -25,9 +24,7 @@ router = APIRouter()
 
 
 @router.post("/sessions", response_model=SessionOut)
-def create_session(
-    payload: SessionCreate, db: OrmSession = Depends(get_db)
-) -> SessionModel:
+def create_session(payload: SessionCreate, db: DbSession) -> SessionModel:
     if not payload.items:
         raise HTTPException(
             status_code=400, detail="session must have at least one item"
@@ -51,12 +48,12 @@ def create_session(
 
 
 @router.get("/sessions", response_model=list[SessionOut])
-def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionModel]:
+def list_sessions(db: DbSession) -> list[SessionModel]:
     return db.query(SessionModel).order_by(SessionModel.created_at.desc()).all()
 
 
 @router.get("/sessions/{session_id}", response_model=SessionOut)
-def get_session(session_id: str, db: OrmSession = Depends(get_db)) -> SessionModel:
+def get_session(session_id: str, db: DbSession) -> SessionModel:
     sess = db.get(SessionModel, session_id)
     if sess is None:
         raise HTTPException(status_code=404, detail="session not found")
@@ -64,14 +61,14 @@ def get_session(session_id: str, db: OrmSession = Depends(get_db)) -> SessionMod
 
 
 @router.post("/sessions/{session_id}/end", response_model=SessionOut)
-def end_session(session_id: str, db: OrmSession = Depends(get_db)) -> SessionModel:
+def end_session(session_id: str, db: DbSession) -> SessionModel:
     sess = db.get(SessionModel, session_id)
     if sess is None:
         raise HTTPException(status_code=404, detail="session not found")
     # If the WS is still active, the runtime's stop() will set ended_at on
     # disconnect. This endpoint is idempotent and serves as a manual fallback.
     if sess.ended_at is None:
-        sess.ended_at = datetime.now(timezone.utc)
+        sess.ended_at = datetime.now(UTC)
         db.commit()
     return sess
 
@@ -80,12 +77,12 @@ def end_session(session_id: str, db: OrmSession = Depends(get_db)) -> SessionMod
 
 
 @router.get("/templates", response_model=list[TemplateOut])
-def list_templates(db: OrmSession = Depends(get_db)) -> list[Template]:
+def list_templates(db: DbSession) -> list[Template]:
     return db.query(Template).order_by(Template.name).all()
 
 
 @router.get("/templates/{template_id}", response_model=TemplateOut)
-def get_template(template_id: str, db: OrmSession = Depends(get_db)) -> Template:
+def get_template(template_id: str, db: DbSession) -> Template:
     tpl = db.get(Template, template_id)
     if tpl is None:
         raise HTTPException(status_code=404, detail="template not found")
@@ -93,9 +90,7 @@ def get_template(template_id: str, db: OrmSession = Depends(get_db)) -> Template
 
 
 @router.post("/templates", response_model=TemplateOut)
-def create_template(
-    payload: TemplateCreate, db: OrmSession = Depends(get_db)
-) -> Template:
+def create_template(payload: TemplateCreate, db: DbSession) -> Template:
     tpl = Template(
         id=str(uuid.uuid4()),
         name=payload.name,
@@ -108,7 +103,7 @@ def create_template(
 
 
 @router.delete("/templates/{template_id}", status_code=204)
-def delete_template(template_id: str, db: OrmSession = Depends(get_db)) -> None:
+def delete_template(template_id: str, db: DbSession) -> None:
     tpl = db.get(Template, template_id)
     if tpl is None:
         raise HTTPException(status_code=404, detail="template not found")
@@ -122,14 +117,14 @@ def delete_template(template_id: str, db: OrmSession = Depends(get_db)) -> None:
 async def _broadcast_live_checklist(session_id: str) -> None:
     rt = manager.current_for(session_id)
     if rt is not None:
-        await rt._broadcast_checklist()  # noqa: SLF001 — same package, PoC
+        await rt._broadcast_checklist()
 
 
 @router.post("/sessions/{session_id}/items", response_model=ChecklistItemOut)
 async def add_item_live(
     session_id: str,
     payload: ChecklistItemIn,
-    db: OrmSession = Depends(get_db),
+    db: DbSession,
 ) -> ChecklistItem:
     """Add a new checklist item to an in-progress (or pre-start) session."""
     sess = db.get(SessionModel, session_id)
@@ -168,7 +163,7 @@ async def add_item_live(
 
 
 @router.post("/items/{item_id}/confirm", response_model=ChecklistItemOut)
-async def confirm_item(item_id: str, db: OrmSession = Depends(get_db)) -> ChecklistItem:
+async def confirm_item(item_id: str, db: DbSession) -> ChecklistItem:
     item = db.get(ChecklistItem, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="item not found")
@@ -184,7 +179,7 @@ async def confirm_item(item_id: str, db: OrmSession = Depends(get_db)) -> Checkl
 
 
 @router.post("/items/{item_id}/reject", response_model=ChecklistItemOut)
-async def reject_item(item_id: str, db: OrmSession = Depends(get_db)) -> ChecklistItem:
+async def reject_item(item_id: str, db: DbSession) -> ChecklistItem:
     from app.core.config import settings
 
     item = db.get(ChecklistItem, item_id)
@@ -225,7 +220,7 @@ def list_suggestions(session_id: str) -> list[SuggestionOut]:
             evidence=s.evidence,
             confidence=s.confidence,
         )
-        for s in rt.suggestions.list()
+        for s in rt.suggestions.active()
     ]
 
 
@@ -236,7 +231,7 @@ def list_suggestions(session_id: str) -> list[SuggestionOut]:
 async def accept_suggestion(
     session_id: str,
     suggestion_id: str,
-    db: OrmSession = Depends(get_db),
+    db: DbSession,
 ) -> ChecklistItem:
     """Accept a suggestion → create a real checklist item.
 
@@ -294,7 +289,7 @@ async def reject_suggestion(session_id: str, suggestion_id: str) -> None:
 
 
 @router.post("/items/{item_id}/toggle", response_model=ChecklistItemOut)
-async def toggle_item(item_id: str, db: OrmSession = Depends(get_db)) -> ChecklistItem:
+async def toggle_item(item_id: str, db: DbSession) -> ChecklistItem:
     """
     Manual toggle between open and discussed.
     - open  -> discussed (user marks done by hand)

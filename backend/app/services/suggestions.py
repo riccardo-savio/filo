@@ -36,7 +36,7 @@ class SuggestionStore:
     _by_id: dict[str, Suggestion] = field(default_factory=dict)
     _rejected_norms: set[str] = field(default_factory=set)
 
-    def list(self) -> list[Suggestion]:
+    def active(self) -> list[Suggestion]:
         return list(self._by_id.values())
 
     def rejected_norms(self) -> list[str]:

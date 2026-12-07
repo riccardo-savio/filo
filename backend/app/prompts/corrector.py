@@ -9,7 +9,6 @@ classifier.
 
 import json
 
-
 SYSTEM_PROMPT = """You are a transcript cleaner for a live Italian business meeting.
 
 You receive a raw auto-transcript of the last ~60 seconds of speech. It may contain:

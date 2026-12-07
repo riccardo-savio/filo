@@ -109,19 +109,19 @@ class ClassifierRules:
             if level not in _LEVEL_TO_STATE:
                 continue
 
-            item = by_id.get(item_id)
-            if item is None:
+            target = by_id.get(item_id)
+            if target is None:
                 log.debug("llm flagged unknown item_id=%s", item_id)
                 continue
-            if item.state != ItemState.OPEN:
+            if target.state != ItemState.OPEN:
                 continue
-            if item.cooldown_cycles > 0:
+            if target.cooldown_cycles > 0:
                 continue
 
             evidence = entry.get("evidence")
             updates.append(
                 ItemUpdate(
-                    id=item.id,
+                    id=target.id,
                     state=_LEVEL_TO_STATE[level],
                     evidence=evidence
                     if isinstance(evidence, str) and evidence.strip()
