@@ -3,9 +3,10 @@ Database helpers for live notes, shared by the API and the runtime.
 
 Every public function opens its own short-lived session, so async code can
 hand it straight to ``asyncio.to_thread``. User edits always win: they take
-ownership of what they touch, and ``apply_llm_ops`` re-reads the state inside
-its own transaction so an LLM call that ran on a stale snapshot cannot
-overwrite them.
+ownership of what they touch, and ``apply_llm_ops`` re-reads the state before
+writing so an LLM call that ran on a stale snapshot cannot overwrite them.
+Every writer holds ``NOTES_WRITE_LOCK`` from that read to its commit, so no
+user edit can land in between (see ``notes_lock``).
 """
 
 from __future__ import annotations
@@ -26,8 +27,10 @@ from app.services.note_rules import (
     NoteChanges,
     NotesState,
     SectionState,
+    normalize,
     resolve_llm_ops,
 )
+from app.services.notes_lock import NOTES_WRITE_LOCK
 
 
 class SessionEnded(Exception):
@@ -57,7 +60,13 @@ def _blocks(db: OrmSession, session_id: str) -> list[NoteBlock]:
 def _state(db: OrmSession, session_id: str) -> NotesState:
     return NotesState(
         sections=[
-            SectionState(id=s.id, title=s.title, order=s.order, author=s.author)
+            SectionState(
+                id=s.id,
+                title=s.title,
+                order=s.order,
+                author=s.author,
+                previous_titles=tuple(s.previous_titles),
+            )
             for s in _sections(db, session_id)
         ],
         blocks=[
@@ -127,7 +136,7 @@ def apply_llm_ops(
     session_id: str, ops: list[NoteOp], aliases: dict[str, str]
 ) -> NoteChanges:
     """Resolve and persist the LLM's ops against the current stored state."""
-    with SessionLocal() as db:
+    with NOTES_WRITE_LOCK, SessionLocal() as db:
         sess = db.get(SessionModel, session_id)
         if sess is None or sess.ended_at is not None:
             return NoteChanges(dropped=["session ended: notes are frozen"])
@@ -211,7 +220,7 @@ def _live_in_section(db: OrmSession, section_id: str) -> list[NoteBlock]:
 
 
 def add_section(session_id: str, title: str) -> NoteSectionOut:
-    with SessionLocal() as db:
+    with NOTES_WRITE_LOCK, SessionLocal() as db:
         _live_session(db, session_id)
         top = db.scalar(
             select(func.max(NoteSection.order)).where(
@@ -231,11 +240,15 @@ def add_section(session_id: str, title: str) -> NoteSectionOut:
 
 
 def rename_section(section_id: str, title: str) -> NoteSectionOut:
-    with SessionLocal() as db:
+    with NOTES_WRITE_LOCK, SessionLocal() as db:
         section = db.get(NoteSection, section_id)
         if section is None:
             raise LookupError("section not found")
         _live_session(db, section.session_id)
+        if normalize(title) != normalize(section.title):
+            # Remembered so the LLM's add_section under the old title maps
+            # here instead of recreating it. Reassigned: JSON is not mutable.
+            section.previous_titles = [*section.previous_titles, section.title]
         section.title = title
         section.author = Author.USER
         db.commit()
@@ -243,7 +256,7 @@ def rename_section(section_id: str, title: str) -> NoteSectionOut:
 
 
 def add_block(session_id: str, section_id: str, text: str) -> NoteBlockOut:
-    with SessionLocal() as db:
+    with NOTES_WRITE_LOCK, SessionLocal() as db:
         _live_session(db, session_id)
         _section_of(db, section_id, session_id)
         top = db.scalar(
@@ -262,11 +275,36 @@ def add_block(session_id: str, section_id: str, text: str) -> NoteBlockOut:
         return NoteBlockOut.model_validate(block)
 
 
+def _tombstone_old_text(db: OrmSession, block: NoteBlock) -> None:
+    """Keep the text an edit replaces, so the LLM cannot add it back."""
+    key = normalize(block.text)
+    tombstones = db.scalars(
+        select(NoteBlock.text).where(
+            NoteBlock.session_id == block.session_id, NoteBlock.deleted.is_(True)
+        )
+    )
+    if any(normalize(t) == key for t in tombstones):
+        return
+    db.add(
+        NoteBlock(
+            id=str(uuid.uuid4()),
+            session_id=block.session_id,
+            section_id=block.section_id,
+            text=block.text,
+            order=block.order,
+            author=block.author,
+            deleted=True,
+        )
+    )
+
+
 def patch_block(block_id: str, patch: BlockPatch) -> NoteBlockOut:
-    with SessionLocal() as db:
+    with NOTES_WRITE_LOCK, SessionLocal() as db:
         block = _live_block(db, block_id)
         source_id = block.section_id
         if patch.text is not None:
+            if normalize(patch.text) != normalize(block.text):
+                _tombstone_old_text(db, block)
             block.text = patch.text
         if patch.section_id is not None or patch.index is not None:
             target_id = patch.section_id or source_id
@@ -287,7 +325,7 @@ def patch_block(block_id: str, patch: BlockPatch) -> NoteBlockOut:
 
 def delete_block(block_id: str) -> None:
     """Tombstone the block (row kept so the LLM cannot re-add its text)."""
-    with SessionLocal() as db:
+    with NOTES_WRITE_LOCK, SessionLocal() as db:
         block = _live_block(db, block_id)
         block.deleted = True
         db.commit()

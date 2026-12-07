@@ -19,6 +19,7 @@ from app.core.db import SessionLocal
 from app.models.checklist_item import ChecklistItem, ItemState
 from app.models.session import Session as SessionModel
 from app.schemas.checklist import ChecklistItemOut
+from app.services.notes_lock import NOTES_WRITE_LOCK
 from app.services.topic_classifier import ItemSnapshot, ItemUpdate
 
 
@@ -113,8 +114,12 @@ def load_transcript(session_id: str) -> str:
 
 
 def mark_ended(session_id: str) -> bool:
-    """Set ``ended_at`` if unset. True only when this call set it."""
-    with SessionLocal() as db:
+    """Set ``ended_at`` if unset. True only when this call set it.
+
+    Holds the notes write lock, so an in-flight LLM notes write either lands
+    before the end or sees the session ended and is dropped.
+    """
+    with NOTES_WRITE_LOCK, SessionLocal() as db:
         sess = db.get(SessionModel, session_id)
         if sess is None or sess.ended_at is not None:
             return False

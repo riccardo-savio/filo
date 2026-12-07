@@ -28,6 +28,8 @@ class SectionState:
     title: str
     order: int
     author: Author
+    # Titles the user renamed this section away from.
+    previous_titles: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,7 @@ def resolve_llm_ops(
     changes = NoteChanges()
     blocks: dict[str, BlockState] = {b.id: b for b in state.blocks}
     section_titles: dict[str, str] = {s.id: s.title for s in state.sections}
+    previous_titles = [(s.id, t) for s in state.sections for t in s.previous_titles]
     next_section_order = max((s.order for s in state.sections), default=-1) + 1
     # next free order per section id / new-section ref
     next_block_order: dict[str, int] = {}
@@ -123,8 +126,14 @@ def resolve_llm_ops(
     for op in ops:
         if isinstance(op, AddSectionOp):
             wanted = normalize(op.title)
+            # A current title wins; a title the user renamed away from maps
+            # to the renamed section instead of recreating the old one.
             existing = next(
-                (sid for sid, t in section_titles.items() if normalize(t) == wanted),
+                (
+                    sid
+                    for sid, t in [*section_titles.items(), *previous_titles]
+                    if normalize(t) == wanted
+                ),
                 None,
             )
             if existing is not None:

@@ -150,3 +150,32 @@ def test_tombstone_text_stays_blocked_after_twin_block_is_updated() -> None:
     assert changes.updates == [TextUpdate("L", "Altro.")]
     assert changes.new_blocks == []
     assert len(changes.dropped) == 1
+
+
+def test_add_section_with_a_previous_title_maps_to_the_renamed_section() -> None:
+    renamed = SectionState(
+        id="S",
+        title="Note mie",
+        order=0,
+        author=Author.USER,
+        previous_titles=("Appunti",),
+    )
+    ops: list[NoteOp] = [
+        AddSectionOp(op="add_section", ref="n1", title="appunti"),
+        AddBlockOp(op="add_block", section="n1", text="Nuovo."),
+    ]
+    changes = resolve_llm_ops(NotesState(sections=[renamed], blocks=[L]), ops, {})
+    assert changes.new_sections == []
+    assert changes.new_blocks == [NewBlock("S", "Nuovo.", 1)]
+
+
+def test_current_title_wins_over_another_sections_previous_title() -> None:
+    renamed = SectionState("R", "Note mie", 0, Author.USER, ("Appunti",))
+    fresh = SectionState("A", "Appunti", 1, Author.USER)
+    ops: list[NoteOp] = [
+        AddSectionOp(op="add_section", ref="n1", title="Appunti"),
+        AddBlockOp(op="add_block", section="n1", text="Nuovo."),
+    ]
+    changes = resolve_llm_ops(NotesState(sections=[renamed, fresh], blocks=[]), ops, {})
+    assert changes.new_sections == []
+    assert changes.new_blocks == [NewBlock("A", "Nuovo.", 0)]

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,6 +26,11 @@ class NoteSection(Base):
     author: Mapped[Author] = mapped_column(
         SAEnum(Author, name="note_author"), nullable=False
     )
+    # Titles the user renamed the section away from, oldest first: an LLM
+    # add_section with one of them maps back to this section.
+    previous_titles: Mapped[list[str]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
 
 
 class NoteBlock(Base):
@@ -43,6 +48,6 @@ class NoteBlock(Base):
     author: Mapped[Author] = mapped_column(
         SAEnum(Author, name="note_author"), nullable=False
     )
-    # Tombstone: an LLM-authored block the user deleted. Kept so the LLM
-    # cannot resurrect it.
+    # Tombstone: a block the user deleted, or the old text of a block the user
+    # edited. Kept (hidden) so the LLM cannot resurrect that text.
     deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
