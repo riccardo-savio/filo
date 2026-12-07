@@ -29,6 +29,7 @@ from app.prompts import corrector as corrector_prompt
 from app.prompts import extractor as extractor_prompt
 from app.prompts.classifier import OpenItemForPrompt, build_messages
 from app.schemas.llm import parse_corrector, parse_extractor
+from app.services import notes_store
 from app.services.checklist_store import (
     load_serialized,
     load_snapshot,
@@ -109,6 +110,7 @@ class SessionRuntime:
         await self.broadcast_checklist()
         await self._broadcast_transcript()
         await self.broadcast_suggestions()
+        await self.broadcast_notes()
         if self._stopped.is_set():
             # stop() ran while we were starting (e.g. POST /end): start no tasks.
             return
@@ -418,6 +420,10 @@ class SessionRuntime:
     async def broadcast_suggestions(self) -> None:
         items = [s.to_out().model_dump(mode="json") for s in self.suggestions.active()]
         await self.send({"type": "suggestions_set", "suggestions": items})
+
+    async def broadcast_notes(self) -> None:
+        payload = await asyncio.to_thread(notes_store.load_serialized, self.session_id)
+        await self.send({"type": "notes_set", "sections": payload})
 
     # ------------------------------------------------------------------ dev log
 

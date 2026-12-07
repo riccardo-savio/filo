@@ -100,7 +100,7 @@ def _create(client: TestClient) -> str:
 def test_ws_reconnect_after_disconnect_is_accepted(client: TestClient) -> None:
     session_id = _create(client)
     with client.websocket_connect(f"/ws/sessions/{session_id}") as ws:
-        for _ in range(3):
+        for _ in range(4):
             ws.receive_json()
         ws.send_json({"type": "transcript_text", "text": "Buongiorno a tutti"})
         assert ws.receive_json()["type"] == "transcript_set"
@@ -111,7 +111,7 @@ def test_ws_reconnect_after_disconnect_is_accepted(client: TestClient) -> None:
         time.sleep(0.01)
 
     with client.websocket_connect(f"/ws/sessions/{session_id}") as ws:
-        events = [ws.receive_json() for _ in range(3)]
+        events = [ws.receive_json() for _ in range(4)]
 
     transcript = next(e for e in events if e["type"] == "transcript_set")
     assert "Buongiorno a tutti" in transcript["text"]
@@ -120,7 +120,7 @@ def test_ws_reconnect_after_disconnect_is_accepted(client: TestClient) -> None:
 def test_end_stops_live_runtime_and_closes_socket(client: TestClient) -> None:
     session_id = _create(client)
     with client.websocket_connect(f"/ws/sessions/{session_id}") as ws:
-        for _ in range(3):
+        for _ in range(4):
             ws.receive_json()
 
         first = client.post(f"/api/sessions/{session_id}/end")
