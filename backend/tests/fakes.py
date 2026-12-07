@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 
@@ -37,3 +38,34 @@ class Outbox:
 
     async def __call__(self, payload: dict[str, Any]) -> None:
         self.sent.append(payload)
+
+
+class GatedTranscription:
+    """Transcription that blocks until released, recording what it was given."""
+
+    def __init__(self) -> None:
+        self.gate = asyncio.Event()
+        self.started: list[bytes] = []
+
+    async def transcribe(self, audio: bytes, mime_type: str) -> str:
+        self.started.append(audio)
+        await self.gate.wait()
+        return audio.decode()
+
+    async def aclose(self) -> None:
+        pass
+
+
+class HangingLLM:
+    """An LLM call that never returns (until cancelled)."""
+
+    def __init__(self) -> None:
+        self.called = asyncio.Event()
+
+    async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+        self.called.set()
+        await asyncio.Event().wait()
+        return None
+
+    async def aclose(self) -> None:
+        pass

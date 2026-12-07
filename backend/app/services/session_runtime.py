@@ -42,6 +42,11 @@ log = logging.getLogger(__name__)
 
 Sender = Callable[[dict[str, Any]], Awaitable[None]]
 
+# Audio clips waiting for transcription. The browser sends one ~3 s clip at a
+# time; if transcription falls this far behind, stale audio is worth less than
+# keeping up, so the oldest clip is dropped.
+AUDIO_QUEUE_MAX = 8
+
 
 class SessionRuntime:
     def __init__(
@@ -63,6 +68,10 @@ class SessionRuntime:
         self._classifier_task: asyncio.Task[None] | None = None
         self._corrector_task: asyncio.Task[None] | None = None
         self._extractor_task: asyncio.Task[None] | None = None
+        self._audio_task: asyncio.Task[None] | None = None
+        self._audio_queue: asyncio.Queue[tuple[bytes, str]] = asyncio.Queue(
+            maxsize=AUDIO_QUEUE_MAX
+        )
         self.suggestions = SuggestionStore()
         self._stopped = asyncio.Event()
 
@@ -73,6 +82,7 @@ class SessionRuntime:
         await self.broadcast_checklist()
         await self._broadcast_transcript()
         await self.broadcast_suggestions()
+        self._audio_task = asyncio.create_task(self._audio_worker())
         self._classifier_task = asyncio.create_task(
             self._periodic(
                 "classifier", settings.classifier_period_s, self._run_classifier_cycle
@@ -93,6 +103,7 @@ class SessionRuntime:
         log.info("session %s runtime stopping", self.session_id)
         self._stopped.set()
         for task in (
+            self._audio_task,
             self._classifier_task,
             self._corrector_task,
             self._extractor_task,
@@ -129,11 +140,24 @@ class SessionRuntime:
 
     # ------------------------------------------------------------------ audio
 
-    async def ingest_audio(self, data: bytes, mime_type: str) -> None:
+    def enqueue_audio(self, data: bytes, mime_type: str) -> None:
+        """Queue a clip for transcription without waiting for it."""
         if not data:
             return
-        text = await self.transcription.transcribe(data, mime_type)
-        await self.ingest_text(text)
+        if self._audio_queue.full():
+            self._audio_queue.get_nowait()
+            log.warning("transcription is falling behind: dropped oldest clip")
+        self._audio_queue.put_nowait((data, mime_type))
+
+    async def _audio_worker(self) -> None:
+        """Transcribe queued clips one at a time, in arrival order."""
+        while True:
+            data, mime_type = await self._audio_queue.get()
+            try:
+                text = await self.transcription.transcribe(data, mime_type)
+                await self.ingest_text(text)
+            except Exception:
+                log.exception("audio clip transcription failed")
 
     async def ingest_text(self, text: str) -> None:
         """Append already-transcribed text: transcription output, or phrases the

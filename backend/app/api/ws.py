@@ -70,7 +70,7 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
             # messages; `transcript_text` carries a phrase already recognised
             # by the browser (Chrome Web Speech API), so transcription is skipped.
             if (payload := msg.get("bytes")) is not None:
-                await runtime.ingest_audio(payload, "audio/webm")
+                runtime.enqueue_audio(payload, "audio/webm")
             elif (raw := msg.get("text")) is not None:
                 try:
                     data = json.loads(raw)
