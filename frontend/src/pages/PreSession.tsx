@@ -61,10 +61,6 @@ export function PreSession({ onSessionCreated }: Props) {
         description: (i.description ?? "").trim() || null,
       }))
       .filter((i) => i.title.length > 0);
-    if (cleaned.length === 0) {
-      setError("Aggiungi almeno un punto alla checklist.");
-      return;
-    }
     setBusy(true);
     try {
       const sess = await api.createSession(title.trim() || "Sessione", cleaned);
@@ -99,7 +95,7 @@ export function PreSession({ onSessionCreated }: Props) {
         </label>
         <div className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Checklist
+            Checklist (facoltativa)
           </h3>
           {items.map((it, i) => (
             <div

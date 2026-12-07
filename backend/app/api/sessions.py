@@ -33,10 +33,6 @@ router = APIRouter()
 
 @router.post("/sessions", response_model=SessionOut)
 def create_session(payload: SessionCreate, db: DbSession) -> SessionModel:
-    if not payload.items:
-        raise HTTPException(
-            status_code=400, detail="session must have at least one item"
-        )
     session_id = str(uuid.uuid4())
     sess = SessionModel(id=session_id, title=payload.title)
     for idx, it in enumerate(payload.items):
