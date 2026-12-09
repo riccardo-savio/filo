@@ -1,6 +1,8 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,6 +14,7 @@ from app.core.config import settings
 from app.core.db import init_db
 from app.core.logging import configure_logging
 from app.seeds.templates import seed_default_templates
+from app.services.wiki_setup import ensure_wiki
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +24,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging()
     init_db()
     seed_default_templates()
+    if settings.wiki_enabled:
+        try:
+            await asyncio.to_thread(ensure_wiki, Path(settings.wiki_dir).expanduser())
+        except Exception:
+            log.exception("wiki setup failed")
     log.info("filo backend ready")
     yield
 

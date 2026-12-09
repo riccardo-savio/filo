@@ -15,11 +15,13 @@ _TMP_DIR = Path(tempfile.mkdtemp(prefix="filo-tests-"))
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP_DIR / 'test.db'}"
 os.environ["DEV_LOG_TO_WS"] = "false"
 os.environ["WIKI_ENABLED"] = "false"
+os.environ["WIKI_DIR"] = str(_TMP_DIR / "wiki")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
+from app.core.config import settings  # noqa: E402
 from app.core.db import Base, SessionLocal, engine, init_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.checklist_item import ChecklistItem  # noqa: E402
@@ -71,3 +73,12 @@ def session_with_items(db: Session) -> Callable[[int], str]:
 def session_id(session_with_items: Callable[[int], str]) -> str:
     """An empty session row."""
     return session_with_items(0)
+
+
+@pytest.fixture
+def wiki_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An isolated wiki folder with the wiki enabled."""
+    root = tmp_path / "wiki"
+    monkeypatch.setattr(settings, "wiki_dir", str(root))
+    monkeypatch.setattr(settings, "wiki_enabled", True)
+    return root
