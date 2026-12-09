@@ -1,6 +1,7 @@
 """Create the wiki skeleton and its git repository (idempotent)."""
 
 import logging
+import shutil
 from pathlib import Path
 
 from app.services.wiki_files import build_index
@@ -45,7 +46,7 @@ def ensure_wiki(root: Path) -> WikiGit:
         log_md.write_text("# Diario\n", encoding="utf-8")
 
     git = WikiGit(root)
-    if not (root / ".git").exists():
+    if shutil.which("git") is not None and not (root / ".git").exists():
         try:
             git.init()
             git.commit(["WIKI.md", "index.md", "log.md"], _COMMIT_MESSAGE)

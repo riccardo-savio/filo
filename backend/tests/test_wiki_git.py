@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.wiki_git import WikiGitError
+from app.services.wiki_git import WikiGit, WikiGitError
 from app.services.wiki_setup import ensure_wiki
 
 
@@ -53,7 +53,7 @@ def test_pending_paths_lists_user_changes(wiki_root: Path) -> None:
 def test_pending_paths_reports_rename_target(wiki_root: Path) -> None:
     git = ensure_wiki(wiki_root)
     _git(wiki_root, "mv", "log.md", "diario.md")
-    assert git.pending_paths() == ["diario.md"]
+    assert sorted(git.pending_paths()) == ["diario.md", "log.md"]
 
 
 def test_commit_only_named_paths(wiki_root: Path) -> None:
@@ -93,7 +93,10 @@ def test_without_git_files_are_still_created(
     git = ensure_wiki(wiki_root)
     assert (wiki_root / "pagine").is_dir()
     assert (wiki_root / "WIKI.md").is_file()
+    assert not (wiki_root / ".git").exists()
     assert not git.available()
+    with pytest.raises(WikiGitError):
+        git.pending_paths()
 
 
 def test_commits_do_not_need_user_git_config(
@@ -110,3 +113,76 @@ def test_commits_do_not_need_user_git_config(
     assert git.commit(["log.md"], "m")
     author = _git(wiki_root, "log", "-1", "--format=%an <%ae>").strip()
     assert author == "Filo <filo@localhost>"
+
+
+def test_commit_ignores_unrelated_staged_files(wiki_root: Path) -> None:
+    git = ensure_wiki(wiki_root)
+    (wiki_root / "b.md").write_text("b", encoding="utf-8")
+    (wiki_root / "c.md").write_text("c", encoding="utf-8")
+    _git(wiki_root, "add", "b.md")
+    assert git.commit(["c.md"], "only c")
+    assert _git(wiki_root, "show", "--name-only", "--format=", "HEAD").split() == [
+        "c.md"
+    ]
+    assert git.pending_paths() == ["b.md"]
+
+
+def test_manual_rename_is_fully_committed(wiki_root: Path) -> None:
+    git = ensure_wiki(wiki_root)
+    _git(wiki_root, "mv", "log.md", "diario.md")
+    assert git.commit(git.pending_paths(), "rename")
+    assert git.pending_paths() == []
+    assert not (wiki_root / "log.md").exists()
+    assert "log.md" not in _git(wiki_root, "ls-files").split()
+
+
+def test_commit_skips_unknown_paths(wiki_root: Path) -> None:
+    git = ensure_wiki(wiki_root)
+    (wiki_root / "log.md").write_text("# Diario\nx\n", encoding="utf-8")
+    assert git.commit(["mai-esistito.md", "log.md"], "m")
+    assert git.commit(["mai-esistito.md"], "m") is None
+
+
+def test_user_git_config_does_not_interfere(
+    wiki_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    hook = hooks / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text(
+        f"[core]\n\thooksPath = {hooks}\n[commit]\n\tgpgsign = true\n"
+        "[gpg]\n\tprogram = /bin/false\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "Intruso")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "x@x")
+    git = ensure_wiki(wiki_root)
+    (wiki_root / "log.md").write_text("# Diario\nx\n", encoding="utf-8")
+    assert git.commit(["log.md"], "m")
+    assert (
+        _git(wiki_root, "log", "-1", "--format=%an <%ae>").strip()
+        == "Filo <filo@localhost>"
+    )
+
+
+def test_never_falls_through_to_parent_repo(tmp_path: Path) -> None:
+    parent = tmp_path / "home"
+    parent.mkdir()
+    _git(parent, "init")
+    (parent / "x.md").write_text("x", encoding="utf-8")
+    _git(parent, "add", "x.md")
+    _git(parent, "commit", "-m", "base")
+    before = _git(parent, "rev-parse", "HEAD")
+    root = parent / "FiloWiki"
+    root.mkdir()
+    (root / "a.md").write_text("a", encoding="utf-8")
+    git = WikiGit(root)
+    with pytest.raises(WikiGitError):
+        git.commit(["a.md"], "m")
+    with pytest.raises(WikiGitError):
+        git.pending_paths()
+    assert _git(parent, "rev-parse", "HEAD") == before
