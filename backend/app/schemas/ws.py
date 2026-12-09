@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.schemas.checklist import ChecklistItemOut
+from app.schemas.notes import NoteSectionOut
 from app.schemas.suggestion import SuggestionOut
 
 
@@ -22,6 +23,11 @@ class ChecklistDelta(BaseModel):
 class SuggestionsSet(BaseModel):
     type: Literal["suggestions_set"] = "suggestions_set"
     suggestions: list[SuggestionOut]
+
+
+class NotesSet(BaseModel):
+    type: Literal["notes_set"] = "notes_set"
+    sections: list[NoteSectionOut]
 
 
 class DevLogEvent(BaseModel):

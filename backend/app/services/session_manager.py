@@ -34,6 +34,13 @@ class _Manager:
             if self._runtime is runtime:
                 self._runtime = None
 
+    async def stop_session(self, session_id: str) -> None:
+        """Stop and detach the live runtime for ``session_id``, if any."""
+        runtime = self.current_for(session_id)
+        if runtime is not None:
+            await runtime.stop()
+            await self.detach(runtime)
+
     def current(self) -> SessionRuntime | None:
         return self._runtime
 

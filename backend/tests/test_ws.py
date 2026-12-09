@@ -23,9 +23,14 @@ def test_text_frames_reach_the_transcript_and_junk_is_ignored(
     ).json()["id"]
 
     with client.websocket_connect(f"/ws/sessions/{session_id}") as ws:
-        # Initial state: checklist, transcript, suggestions.
-        initial = {ws.receive_json()["type"] for _ in range(3)}
-        assert initial == {"checklist_delta", "transcript_set", "suggestions_set"}
+        # Initial state: checklist, transcript, suggestions, notes.
+        initial = {ws.receive_json()["type"] for _ in range(4)}
+        assert initial == {
+            "checklist_delta",
+            "transcript_set",
+            "suggestions_set",
+            "notes_set",
+        }
 
         ws.send_text("not json")
         ws.send_json({"type": "transcript_text", "text": "Buongiorno a tutti"})

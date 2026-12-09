@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Literal, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +96,48 @@ class ExtractorDrops:
     invalid: int
 
 
+# --------------------------------------------------------------------- notes
+
+
+class AddSectionOp(BaseModel):
+    op: Literal["add_section"]
+    ref: str
+    title: str
+
+    _required = field_validator("ref", "title", mode="before")(_strip_required)
+
+
+class AddBlockOp(BaseModel):
+    op: Literal["add_block"]
+    section: str
+    text: str
+
+    _required = field_validator("section", "text", mode="before")(_strip_required)
+
+
+class UpdateBlockOp(BaseModel):
+    op: Literal["update_block"]
+    block: str
+    text: str
+
+    _required = field_validator("block", "text", mode="before")(_strip_required)
+
+
+class DeleteBlockOp(BaseModel):
+    op: Literal["delete_block"]
+    block: str
+
+    _required = field_validator("block", mode="before")(_strip_required)
+
+
+NoteOp = Annotated[
+    AddSectionOp | AddBlockOp | UpdateBlockOp | DeleteBlockOp,
+    Field(discriminator="op"),
+]
+
+_NOTE_OP_ADAPTER: TypeAdapter[NoteOp] = TypeAdapter(NoteOp)
+
+
 # --------------------------------------------------------------------- parsers
 
 
@@ -157,3 +199,18 @@ def parse_extractor(
         low_confidence=len(proposed) - len(confident), invalid=invalid
     )
     return ExtractorResponse(obsolete=obsolete, new=confident), drops
+
+
+def parse_notes(raw: dict[str, Any] | None) -> list[NoteOp] | None:
+    if raw is None:
+        return None
+    ops_raw = _list_field(raw, "ops", required=True)
+    if ops_raw is None:
+        return None
+    ops: list[NoteOp] = []
+    for entry in ops_raw:
+        try:
+            ops.append(_NOTE_OP_ADAPTER.validate_python(entry))
+        except ValidationError:
+            continue
+    return ops

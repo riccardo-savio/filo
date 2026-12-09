@@ -19,6 +19,23 @@ class FakeLLM:
         pass
 
 
+class GatedLLM:
+    """An LLM call that blocks until released, then returns ``response``."""
+
+    def __init__(self, response: dict[str, Any] | None) -> None:
+        self.response = response
+        self.called = asyncio.Event()
+        self.gate = asyncio.Event()
+
+    async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+        self.called.set()
+        await self.gate.wait()
+        return self.response
+
+    async def aclose(self) -> None:
+        pass
+
+
 class FakeTranscription:
     def __init__(self, text: str = "") -> None:
         self.text = text

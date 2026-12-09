@@ -111,3 +111,30 @@ describe("liveSessionReducer", () => {
     expect(cleared.error).toBeNull();
   });
 });
+
+describe("liveSessionReducer notes", () => {
+  it("replaces notes on notes_set", () => {
+    const sections = [
+      { id: "s1", title: "T", author: "llm" as const, order: 0, blocks: [] },
+    ];
+    const state = initLiveState(session);
+    expect(state.notes).toEqual([]);
+
+    const next = liveSessionReducer(state, {
+      type: "ws",
+      event: { type: "notes_set", sections },
+      ts: 1,
+    });
+
+    expect(next.notes).toEqual(sections);
+  });
+
+  it("sets ended on the ended action", () => {
+    const state = initLiveState(session);
+    expect(state.ended).toBe(false);
+    expect(liveSessionReducer(state, { type: "ended" }).ended).toBe(true);
+    expect(
+      initLiveState({ ...session, ended_at: "2026-12-07T11:00:00Z" }).ended,
+    ).toBe(true);
+  });
+});

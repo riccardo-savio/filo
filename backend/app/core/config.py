@@ -57,6 +57,12 @@ class Settings(BaseSettings):
     extractor_window_s: int = 120
     extractor_min_new_words: int = 40
 
+    # Live notes: the LLM adds terse lines to the session's notes (never
+    # touching what the user wrote).
+    notes_period_s: int = 20
+    notes_window_s: int = 120
+    notes_min_new_words: int = 30
+
     database_url: str = "sqlite:///./filo.db"
     cors_origins: str = "http://localhost:5173"
 

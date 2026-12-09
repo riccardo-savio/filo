@@ -72,7 +72,7 @@ async def test_clips_are_transcribed_in_order(gated: Gated) -> None:
     await _until(lambda: runtime.buffer.display_text == "clip0 clip1 clip2 clip3")
 
 
-async def test_stop_during_inflight_llm_call_persists_transcript(
+async def test_stop_during_inflight_llm_call_pauses_and_persists_transcript(
     db: Session,
     session_with_items: Callable[[int], str],
     monkeypatch: pytest.MonkeyPatch,
@@ -96,5 +96,5 @@ async def test_stop_during_inflight_llm_call_persists_transcript(
     row = db.get(SessionModel, session_id)
     assert row is not None
     db.refresh(row)
-    assert row.ended_at is not None
+    assert row.ended_at is None
     assert row.transcript == "parliamo del budget"

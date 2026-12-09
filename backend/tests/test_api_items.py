@@ -41,3 +41,9 @@ def test_confirm_open_item_is_conflict(client: TestClient) -> None:
 
 def test_reject_unknown_item_is_not_found(client: TestClient) -> None:
     assert client.post("/api/items/nope/reject").status_code == 404
+
+
+def test_session_can_be_created_without_items(client: TestClient) -> None:
+    resp = client.post("/api/sessions", json={"title": "Libera", "items": []})
+    assert resp.status_code == 200
+    assert resp.json()["items"] == []

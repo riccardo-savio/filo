@@ -4,6 +4,7 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set<WSEvent["type"]>([
   "transcript_set",
   "checklist_delta",
   "suggestions_set",
+  "notes_set",
   "log",
   "error",
 ]);

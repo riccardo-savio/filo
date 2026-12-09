@@ -18,6 +18,7 @@ export function PreSession({ onSessionCreated }: Props) {
   ]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [paused, setPaused] = useState<Session[]>([]);
 
   useEffect(() => {
     api
@@ -25,6 +26,22 @@ export function PreSession({ onSessionCreated }: Props) {
       .then(setTemplates)
       .catch((e) => setError(String(e)));
   }, []);
+
+  useEffect(() => {
+    api
+      .listSessions()
+      .then((all) => setPaused(all.filter((x) => x.ended_at === null)))
+      .catch((e) => setError(String(e)));
+  }, []);
+
+  async function resume(id: string) {
+    setError(null);
+    try {
+      onSessionCreated(await api.getSession(id));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
 
   function selectTemplate(id: string | null) {
     setSelectedTemplateId(id);
@@ -61,10 +78,6 @@ export function PreSession({ onSessionCreated }: Props) {
         description: (i.description ?? "").trim() || null,
       }))
       .filter((i) => i.title.length > 0);
-    if (cleaned.length === 0) {
-      setError("Aggiungi almeno un punto alla checklist.");
-      return;
-    }
     setBusy(true);
     try {
       const sess = await api.createSession(title.trim() || "Sessione", cleaned);
@@ -89,6 +102,28 @@ export function PreSession({ onSessionCreated }: Props) {
         />
       </aside>
       <section className="flex flex-col gap-4">
+        {paused.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
+              Riunioni in pausa
+            </h3>
+            {paused.map((p) => (
+              <div
+                key={p.id}
+                className="flex items-center justify-between gap-2 rounded border border-slate-200 p-2 bg-white"
+              >
+                <span className="min-w-0 truncate">{p.title}</span>
+                <button
+                  type="button"
+                  onClick={() => void resume(p.id)}
+                  className="px-3 py-1 text-sm rounded bg-slate-900 text-white hover:bg-slate-800"
+                >
+                  Riprendi
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <label className="flex flex-col gap-1">
           <span className="text-sm text-slate-600">Titolo sessione</span>
           <input
@@ -99,7 +134,7 @@ export function PreSession({ onSessionCreated }: Props) {
         </label>
         <div className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Checklist
+            Checklist (facoltativa)
           </h3>
           {items.map((it, i) => (
             <div

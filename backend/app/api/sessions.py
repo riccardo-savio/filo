@@ -2,7 +2,6 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException
 
@@ -16,7 +15,7 @@ from app.schemas.session import SessionCreate, SessionOut
 from app.schemas.suggestion import SuggestionOut
 from app.schemas.template import TemplateCreate, TemplateOut
 from app.services import item_transitions as transitions
-from app.services.checklist_store import next_item_order
+from app.services.checklist_store import mark_ended, next_item_order
 from app.services.item_transitions import (
     InvalidTransition,
     Transition,
@@ -34,10 +33,6 @@ router = APIRouter()
 
 @router.post("/sessions", response_model=SessionOut)
 def create_session(payload: SessionCreate, db: DbSession) -> SessionModel:
-    if not payload.items:
-        raise HTTPException(
-            status_code=400, detail="session must have at least one item"
-        )
     session_id = str(uuid.uuid4())
     sess = SessionModel(id=session_id, title=payload.title)
     for idx, it in enumerate(payload.items):
@@ -70,16 +65,19 @@ def get_session(session_id: str, db: DbSession) -> SessionModel:
 
 
 @router.post("/sessions/{session_id}/end", response_model=SessionOut)
-def end_session(session_id: str, db: DbSession) -> SessionModel:
-    sess = db.get(SessionModel, session_id)
-    if sess is None:
-        raise HTTPException(status_code=404, detail="session not found")
-    # If the WS is still active, the runtime's stop() will set ended_at on
-    # disconnect. This endpoint is idempotent and serves as a manual fallback.
-    if sess.ended_at is None:
-        sess.ended_at = datetime.now(UTC)
-        db.commit()
-    return sess
+async def end_session(session_id: str) -> SessionOut:
+    """Explicitly end a session: the only way a session ends (idempotent)."""
+    await manager.stop_session(session_id)
+    return await asyncio.to_thread(_end_session_sync, session_id)
+
+
+def _end_session_sync(session_id: str) -> SessionOut:
+    with SessionLocal() as db:
+        if db.get(SessionModel, session_id) is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        mark_ended(session_id)
+        db.expire_all()
+        return SessionOut.model_validate(db.get(SessionModel, session_id))
 
 
 # --------------------------------------------------------------------- templates

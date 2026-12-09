@@ -24,6 +24,11 @@ def _session_status(session_id: str) -> Literal["missing", "ended", "live"]:
         return "ended" if sess.ended_at is not None else "live"
 
 
+async def _pause_and_detach(runtime: SessionRuntime) -> None:
+    await runtime.stop()
+    await manager.detach(runtime)
+
+
 @router.websocket("/ws/sessions/{session_id}")
 async def session_ws(websocket: WebSocket, session_id: str) -> None:
     # Reject unknown or finished sessions up front.
@@ -62,7 +67,17 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
 
     try:
         while True:
-            msg = await websocket.receive()
+            receive = asyncio.ensure_future(websocket.receive())
+            stopped = asyncio.ensure_future(runtime.wait_stopped())
+            await asyncio.wait({receive, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            if not receive.done():
+                # The runtime was stopped by POST /end: close the socket.
+                receive.cancel()
+                stopped.cancel()
+                await websocket.close(code=4005, reason="session ended")
+                break
+            stopped.cancel()
+            msg = receive.result()
             msg_type = msg.get("type")
             if msg_type == "websocket.disconnect":
                 break
@@ -88,5 +103,6 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
     except Exception:
         log.exception("ws loop crashed")
     finally:
-        await runtime.stop()
-        await manager.detach(runtime)
+        # Shielded so a cancelled handler still saves the transcript and frees
+        # the singleton slot for the next connection.
+        await asyncio.shield(_pause_and_detach(runtime))

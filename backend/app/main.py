@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api import notes as notes_api
 from app.api import sessions as sessions_api
 from app.api import ws as ws_api
 from app.core.config import settings
@@ -35,6 +36,7 @@ app.add_middleware(
 )
 
 app.include_router(sessions_api.router, prefix="/api")
+app.include_router(notes_api.router, prefix="/api")
 app.include_router(ws_api.router)
 
 

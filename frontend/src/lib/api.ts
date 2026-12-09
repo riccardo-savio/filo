@@ -1,6 +1,8 @@
 import type {
   ChecklistItem,
   ChecklistItemIn,
+  NoteBlock,
+  NoteSection,
   Session,
   Template,
 } from "./types";
@@ -40,6 +42,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ title, items }),
     }),
+  listSessions: () => request<Session[]>("/api/sessions"),
   getSession: (id: string) => request<Session>(`/api/sessions/${id}`),
   endSession: (id: string) =>
     request<Session>(`/api/sessions/${id}/end`, { method: "POST" }),
@@ -66,6 +69,34 @@ export const api = {
       `/api/sessions/${sessionId}/suggestions/${suggestionId}/reject`,
       { method: "POST" },
     ),
+
+  listNotes: (sessionId: string) =>
+    request<NoteSection[]>(`/api/sessions/${sessionId}/notes`),
+  addSection: (sessionId: string, title: string) =>
+    request<NoteSection>(`/api/sessions/${sessionId}/notes/sections`, {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    }),
+  renameSection: (sectionId: string, title: string) =>
+    request<NoteSection>(`/api/notes/sections/${sectionId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    }),
+  addBlock: (sessionId: string, sectionId: string, text: string) =>
+    request<NoteBlock>(`/api/sessions/${sessionId}/notes/blocks`, {
+      method: "POST",
+      body: JSON.stringify({ section_id: sectionId, text }),
+    }),
+  patchBlock: (
+    blockId: string,
+    patch: { text?: string; section_id?: string; index?: number },
+  ) =>
+    request<NoteBlock>(`/api/notes/blocks/${blockId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteBlock: (blockId: string) =>
+    request<void>(`/api/notes/blocks/${blockId}`, { method: "DELETE" }),
 };
 
 export function wsUrl(sessionId: string): string {

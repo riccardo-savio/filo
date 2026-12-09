@@ -21,3 +21,20 @@ describe("parseWSEvent", () => {
     });
   });
 });
+
+describe("parseWSEvent notes_set", () => {
+  it("parses a notes_set event", () => {
+    const sections = [
+      {
+        id: "s1",
+        title: "Budget",
+        author: "llm",
+        order: 0,
+        blocks: [{ id: "b1", text: "ok", author: "user", order: 0 }],
+      },
+    ];
+    expect(
+      parseWSEvent(JSON.stringify({ type: "notes_set", sections })),
+    ).toEqual({ type: "notes_set", sections });
+  });
+});

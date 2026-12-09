@@ -8,9 +8,12 @@ from app.adapters.factory import make_llm_adapter
 from app.adapters.llm import OpenAIChatAdapter
 from app.adapters.mock_llm import MockLLMAdapter
 from app.core.config import settings
-from app.prompts import corrector, extractor
+from app.models.note import Author
+from app.prompts import corrector, extractor, notes
 from app.prompts.classifier import OpenItemForPrompt, build_messages
-from app.schemas.llm import parse_classifier
+from app.prompts.notes import make_aliases
+from app.schemas.llm import AddBlockOp, parse_classifier, parse_notes
+from app.services.note_rules import BlockState, NotesState, SectionState
 
 
 async def _classify(
@@ -158,3 +161,58 @@ async def test_evidence_from_unpunctuated_speech_is_a_short_excerpt() -> None:
     evidence = resp["touched_items"][0]["evidence"]
     assert len(evidence) <= 200
     assert "budget" in evidence
+
+
+async def test_notes_mock_adds_new_sentences_once() -> None:
+    transcript = (
+        "Il go-live è previsto a marzo. Il budget approvato è di centomila euro. "
+        "Sì. Servono tre persone per la migrazione."
+    )
+    existing = "Il budget approvato è di centomila euro"
+    state = NotesState(
+        sections=[SectionState(id="sec", title="Altro", order=0, author=Author.USER)],
+        blocks=[
+            BlockState(
+                id="blk",
+                section_id="sec",
+                text=existing,
+                order=0,
+                author=Author.USER,
+                deleted=False,
+            )
+        ],
+    )
+    aliases = make_aliases(state)
+    mock = MockLLMAdapter()
+
+    resp = await mock.chat_json(notes.build_messages(state, aliases, transcript))
+
+    assert resp is not None
+    ops = parse_notes(resp)
+    assert ops is not None
+    assert [o.op for o in ops] == ["add_section", "add_block", "add_block"]
+    texts = [o.text for o in ops if isinstance(o, AddBlockOp)]
+    assert texts == [
+        "Il go-live è previsto a marzo.",
+        "Servono tre persone per la migrazione.",
+    ]
+
+    # Second pass with those lines present (one as a section "Appunti").
+    state2 = NotesState(
+        sections=[SectionState(id="sec", title="Appunti", order=0, author=Author.LLM)],
+        blocks=[
+            BlockState(
+                id=f"b{n}",
+                section_id="sec",
+                text=t,
+                order=n,
+                author=Author.LLM,
+                deleted=n == 2,
+            )
+            for n, t in enumerate([*texts, existing])
+        ],
+    )
+    again = await mock.chat_json(
+        notes.build_messages(state2, make_aliases(state2), transcript)
+    )
+    assert again == {"ops": []}
