@@ -147,3 +147,26 @@ def test_build_index(tmp_path: Path) -> None:
     assert build_index(tmp_path) == (
         "# Indice\n\n- [[Alfa]] — Pagina scritta a mano.\n- [[beta]] — Seconda\n"
     )
+
+
+def test_frontmatter_roundtrip_with_dashes_in_value() -> None:
+    meta = {"sintesi": "foo ---", "x": 1}
+    assert split_frontmatter(join_frontmatter(meta, "Corpo\n")) == (meta, "Corpo\n")
+
+
+def test_unusable_frontmatter_block_is_dropped_from_body() -> None:
+    for text in (
+        "---\na: [unclosed\n---\n\n# T\n\nVera riga.\n",
+        "---\n- a\n- b\n---\n\n# T\n\nVera riga.\n",
+        "---\n---\n\n# T\n\nVera riga.\n",
+    ):
+        meta, body = split_frontmatter(text)
+        assert meta is None
+        assert body == "# T\n\nVera riga.\n"
+        norm = normalize_page_meta(meta, body, LINK, TODAY)
+        assert norm["sintesi"] == "Vera riga."
+
+
+def test_build_index_with_broken_frontmatter(tmp_path: Path) -> None:
+    (tmp_path / "x.md").write_text("---\na: [unclosed\n---\n\n# T\n\nVera riga.\n")
+    assert build_index(tmp_path) == "# Indice\n\n- [[x]] — Vera riga.\n"

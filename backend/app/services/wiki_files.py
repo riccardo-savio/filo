@@ -15,7 +15,9 @@ from typing import Any
 import yaml
 
 _FORBIDDEN_NAME_CHARS = set('/\\:*?"<>|#^[]')
-_FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n?---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
+_FRONTMATTER_RE = re.compile(
+    r"\A---\r?\n(?:(.*?)\r?\n)?---[ \t]*(?:\r?\n|\Z)", re.DOTALL
+)
 _SINTESI_MAX = 160
 
 
@@ -57,15 +59,15 @@ def split_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
     match = _FRONTMATTER_RE.match(text)
     if match is None:
         return None, text
-    try:
-        meta = yaml.safe_load(match.group(1))
-    except yaml.YAMLError:
-        return None, text
-    if not isinstance(meta, dict):
-        return None, text
     body = text[match.end() :]
     if body.startswith("\n"):
         body = body[1:]
+    try:
+        meta = yaml.safe_load(match.group(1) or "")
+    except yaml.YAMLError:
+        return None, body
+    if not isinstance(meta, dict):
+        return None, body
     return {str(k): v for k, v in meta.items()}, body
 
 
