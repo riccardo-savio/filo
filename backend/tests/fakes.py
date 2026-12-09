@@ -86,3 +86,18 @@ class HangingLLM:
 
     async def aclose(self) -> None:
         pass
+
+
+class ScriptedLLM:
+    """Returns ``responses`` one per call, in order (``None`` once exhausted)."""
+
+    def __init__(self, responses: list[dict[str, Any] | None]) -> None:
+        self.responses = list(responses)
+        self.calls: list[list[dict[str, Any]]] = []
+
+    async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+        self.calls.append(messages)
+        return self.responses.pop(0) if self.responses else None
+
+    async def aclose(self) -> None:
+        pass
