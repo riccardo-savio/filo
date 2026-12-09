@@ -63,6 +63,14 @@ class Settings(BaseSettings):
     notes_window_s: int = 120
     notes_min_new_words: int = 30
 
+    # Personal wiki: a markdown folder (git-tracked, read in Obsidian) that an
+    # LLM updates when a meeting ends. Callers expand `~` with expanduser().
+    wiki_enabled: bool = True
+    wiki_dir: str = "~/FiloWiki"
+    wiki_max_pages_per_ingest: int = 8
+    wiki_llm_timeout_s: float = 120.0
+    wiki_transcript_max_chars: int = 40000
+
     database_url: str = "sqlite:///./filo.db"
     cors_origins: str = "http://localhost:5173"
 

@@ -14,6 +14,7 @@ from pathlib import Path
 _TMP_DIR = Path(tempfile.mkdtemp(prefix="filo-tests-"))
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP_DIR / 'test.db'}"
 os.environ["DEV_LOG_TO_WS"] = "false"
+os.environ["WIKI_ENABLED"] = "false"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
