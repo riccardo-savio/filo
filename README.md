@@ -53,7 +53,9 @@ Browser (React + Vite + TS)
                     │    ├─ corrector   — polish the transcript tail
                     │    ├─ extractor   — suggest topics that aren't on the list
                     │    └─ notes       — write and update the live notes
-                    └─ WebSocket push: transcript, checklist, suggestions, notes
+                    ├─ WebSocket push: transcript, checklist, suggestions, notes
+                    └─ on "Termina riunione": wiki ingest (plan → pages → index/log)
+                         └─ markdown folder under git, read in Obsidian
 ```
 
 A cycle is skipped when too few new words arrived since the last one, so a
@@ -109,6 +111,66 @@ read-only. In the live view, **Avvia** (enabled once the socket is open) and
 **Interrompi** only control audio capture, and a lost connection shows
 **Connessione persa** with a **Riconnetti** button.
 
+### Personal wiki
+
+When you press **Termina riunione**, Filo folds the meeting into a personal
+wiki: a plain markdown folder (default `~/FiloWiki`, set with `WIKI_DIR`) that
+you can open in [Obsidian](https://obsidian.md) as a vault. The folder is
+created at startup, together with its own git repository:
+
+```
+WIKI.md          the rules the model follows (edit them freely)
+index.md         one line per page, rebuilt after every ingest
+log.md           one line per ingested meeting
+riunioni/        one file per meeting: notes + link to the transcript
+trascrizioni/    the full transcript of each meeting
+pagine/          topic pages (people, projects, themes) with a frontmatter
+```
+
+Pages, meetings and transcripts link to each other with `[[wikilinks]]`, and
+the end-of-meeting summary offers links that open the files in Obsidian
+(`obsidian://open?path=...`). The ingest never runs while a meeting is live,
+only after `POST /api/sessions/{id}/end`, and only one runs at a time: ending
+several meetings back to back queues them. It writes the meeting and
+transcript files, asks the LLM which pages to create or update (at most
+`WIKI_MAX_PAGES_PER_INGEST`), rewrites each page, then rebuilds `index.md` and
+appends to `log.md`. The transcript is cut to `WIKI_TRANSCRIPT_MAX_CHARS`
+(head and tail kept). The result is shown in the live view once the meeting
+has ended and is stored in its own table (`wiki_runs`).
+
+Every page ends up as one of: **nuova**, **aggiornata**, **da controllare**
+(written, but some existing lines are gone from the new text: the removed
+lines are listed so you can check them), **in conflitto** (you edited the file
+while Filo was working on it: Filo's version is dropped, yours is kept),
+**non riuscita** (the LLM answer was unusable) or **saltata** (empty content
+or unsafe page name). A page name can never point outside `pagine/`.
+
+**Git history.** Filo commits as `Filo <filo@localhost>`, whatever your git
+config says; hooks, commit signing and your user config are ignored, and it
+only ever uses the repository inside the wiki folder, never a parent one. The
+history reads like this:
+
+- `Modifiche manuali`: your own edits, committed before Filo reads or
+  rewrites the file in question (also while an ingest is running), so Filo's
+  commits never contain your work.
+- `Riunione: <titolo>`: the meeting and transcript files. Never undone.
+- `Wiki: <titolo> — <pagina>`: one commit per page, made right after writing it.
+- `Wiki: <titolo>`: closing commit with `index.md` and `log.md`.
+
+Without git installed the wiki is still written, as files only, and undo is
+not available.
+
+**Undo and retry.** **Annulla aggiornamento** reverts all the run's `Wiki:`
+commits, newest first, then rebuilds the index (`Wiki: indice dopo
+annullamento`); your manual changes and the meeting files stay. If a revert
+conflicts (for example because you edited the same lines since), the partial
+reverts are rolled back and the request fails with 409. Retrying redoes a
+failed or reverted run in full or, for a finished run, only its failed or
+conflicting pages. Only one ingest or revert per session can be active: a
+second request gets 409 (`aggiornamento già in corso`). A run left
+unfinished by a server restart is marked failed at startup and can be
+retried. Set `WIKI_ENABLED=false` to turn the whole feature off.
+
 ### Model servers
 
 Both external calls go through small adapters
@@ -153,6 +215,11 @@ LM Studio, Ollama and OpenAI.
 | `NOTES_PERIOD_S`           | `20`                       | Seconds between live-notes cycles                               |
 | `NOTES_WINDOW_S`           | `120`                      | Transcript window (seconds) the notes writer sees               |
 | `NOTES_MIN_NEW_WORDS`      | `30`                       | Skip a notes cycle below this many new words                    |
+| `WIKI_ENABLED`             | `true`                     | Update the personal wiki when a meeting ends                    |
+| `WIKI_DIR`                 | `~/FiloWiki`               | Wiki folder (created with its own git repository)               |
+| `WIKI_MAX_PAGES_PER_INGEST`| `8`                        | Most pages the LLM may create or update per meeting             |
+| `WIKI_LLM_TIMEOUT_S`       | `120`                      | LLM request timeout for wiki calls                              |
+| `WIKI_TRANSCRIPT_MAX_CHARS`| `40000`                    | Transcript characters sent to the wiki prompts                  |
 | `DEV_LOG_TO_WS`            | `true`                     | Stream internal events to the UI's dev log pane                 |
 | `DATABASE_URL`             | `sqlite:///./filo.db`      | SQLAlchemy URL                                                  |
 | `CORS_ORIGINS`             | `http://localhost:5173`    | Comma-separated allowed origins                                 |
@@ -183,7 +250,9 @@ CI runs all of the above on every push and pull request.
 
 The backend tests cover the classifier state machine, the manual item
 transitions, tolerant parsing of LLM output, the transcript buffer, the
-note ownership rules and notes store, the session pause/resume lifecycle, the
+note ownership rules and notes store, the wiki helpers, git wrapper and ingest
+pipeline (real git, inside a temporary folder), the session pause/resume
+lifecycle, the
 runtime's audio queue and timer loops, the mock LLM, and the REST and
 WebSocket endpoints against a throwaway SQLite database. They never call a
 real model: external services are replaced by in-memory fakes.
@@ -195,6 +264,7 @@ backend/app/
   main.py                  FastAPI app, CORS, lifespan (DB init + seeds)
   api/sessions.py          REST: sessions (+ /end), templates, item actions, suggestions
   api/notes.py             REST: live-notes sections and blocks
+  api/wiki.py              REST: wiki run status, retry, revert
   api/ws.py                WebSocket: audio / text in, live updates out
   adapters/                OpenAI-compatible transcription + chat clients,
                            deterministic mock LLM, provider factory
@@ -212,11 +282,16 @@ backend/app/
     notes_store.py         notes DB access, ownership re-checked per write
     notes_lock.py          one lock serialising notes writes and session end
     checklist_store.py     DB helpers shared by API and runtime
+    wiki_files.py          pure markdown helpers: index, frontmatter, removed lines
+    wiki_git.py            isolated git wrapper (fixed identity, no hooks)
+    wiki_setup.py          wiki folder skeleton + git init
+    wiki_ingest.py         one ingest attempt: commits, pages, outcomes
+    wiki_runner.py         scheduling, startup recovery, revert
   seeds/templates.py       default checklist templates
 
 frontend/src/
   pages/                   PreSession (setup), LiveSession (live view)
-  components/              Checklist, Notes, Suggestions, Transcript, controls, dev log
+  components/              Checklist, Notes, Suggestions, Transcript, WikiSummary, controls, dev log
   hooks/                   audio capture, Chrome speech, demo script, WebSocket
   state/liveSession.ts     reducer for server-driven live state
   lib/                     REST client, WS event parsing, types, demo script
