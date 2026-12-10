@@ -116,7 +116,9 @@ read-only. In the live view, **Avvia** (enabled once the socket is open) and
 When you press **Termina riunione**, Filo folds the meeting into a personal
 wiki: a plain markdown folder (default `~/FiloWiki`, set with `WIKI_DIR`) that
 you can open in [Obsidian](https://obsidian.md) as a vault. The folder is
-created at startup, together with its own git repository:
+created at startup, together with its own git repository and a `.gitignore`
+that keeps Obsidian's UI state (`.obsidian/workspace*.json`) and `.trash/` out
+of the history (written only if missing, so you can change it):
 
 ```
 WIKI.md          the rules the model follows (edit them freely)
@@ -156,15 +158,20 @@ history reads like this:
 - `Riunione: <titolo>`: the meeting and transcript files. Never undone.
 - `Wiki: <titolo> — <pagina>`: one commit per page, made right after writing it.
 - `Wiki: <titolo>`: closing commit with `index.md` and `log.md`.
+- `Wiki: annullato <titolo>`: after an undo, the rebuilt `index.md` and the
+  `log.md` line saying the update was undone.
 
 Without git installed the wiki is still written, as files only, and undo is
 not available.
 
-**Undo and retry.** **Annulla aggiornamento** reverts all the run's `Wiki:`
-commits, newest first, then rebuilds the index (`Wiki: indice dopo
-annullamento`); your manual changes and the meeting files stay. If a revert
-conflicts (for example because you edited the same lines since), the partial
-reverts are rolled back and the request fails with 409. Retrying redoes a
+**Undo and retry.** **Annulla aggiornamento** reverts the run's page commits
+(`Wiki: <titolo> — <pagina>`), newest first, then rebuilds `index.md` and
+logs the undo (`Wiki: annullato <titolo>`); your manual changes and the
+meeting files stay. Any meeting can be undone, not only the last one, as long
+as no later change touched the same pages: if a revert conflicts (a later
+meeting or your own edit changed the same page), the partial reverts are
+rolled back and the request fails with 409 and a message in Italian (git's
+output goes to the server log). Retrying redoes a
 failed or reverted run in full or, for a finished run, only its failed or
 conflicting pages. Only one ingest or revert per session can be active: a
 second request gets 409 (`aggiornamento già in corso`). A run left
