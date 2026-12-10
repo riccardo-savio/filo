@@ -14,6 +14,7 @@ from app.services.wiki_files import (
     sanitize_page_name,
     slugify,
     split_frontmatter,
+    split_llm_page,
     truncate_transcript,
 )
 
@@ -51,6 +52,18 @@ def test_resolve_page_path_stays_inside(tmp_path: Path) -> None:
         path = resolve_page_path(tmp_path, name)
         if path is not None:
             assert path.parent == tmp_path
+
+
+def test_split_llm_page() -> None:
+    meta, body = split_llm_page("---\ntipo: tema\n---\n\nCiao\n")
+    assert meta == {"tipo": "tema"} and body == "Ciao\n"
+    for junk in (
+        "---\ntipo: a\nsintesi: B: c\n---\n\nCiao\n",
+        "---\n- a\n- b\n---\n\nCiao\n",
+        "---\nsolo testo\n---\n\nCiao\n",
+    ):
+        assert split_llm_page(junk) == (None, "Ciao\n")
+    assert split_llm_page("Ciao\n") == (None, "Ciao\n")
 
 
 def test_split_frontmatter() -> None:

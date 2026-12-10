@@ -409,6 +409,34 @@ async def test_hand_written_block_at_the_top_is_not_silently_dropped(
     assert page["removed"] == ["Questa riga la ho scritta io"]
 
 
+@pytest.mark.parametrize("action", ["create", "update"])
+async def test_llm_page_with_broken_frontmatter_is_replaced_by_filo_meta(
+    wiki_root: Path, db: Session, action: str
+) -> None:
+    ensure_wiki(wiki_root)
+    if action == "update":
+        _seed_page(wiki_root, "Acme", "# Acme\n\n- Vecchio\n")
+    sid = _session(db)
+    broken = {
+        "content": "---\ntipo: cliente\nsintesi: Acme: cliente di logistica\n---\n\n"
+        "# Acme\n\n- Vecchio\n- Nuovo\n"
+    }
+    llm = ScriptedLLM([_plan(("Acme", action)), broken])
+
+    await run_ingest(sid, llm, wiki_root)
+
+    run = load_run(sid)
+    assert run is not None
+    [page] = run.pages
+    assert page["outcome"] in (PageOutcome.CREATED, PageOutcome.UPDATED)
+    text = (wiki_root / "pagine" / "Acme.md").read_text(encoding="utf-8")
+    meta, body = split_frontmatter(text)
+    assert meta is not None
+    assert "---" not in body and "tipo:" not in body and "sintesi:" not in body
+    assert text.count("---") == 2
+    assert "- Nuovo" in body
+
+
 class _EditingLLM(ScriptedLLM):
     """Simulates the user: ``edits[i]`` runs while the i-th call is in flight."""
 

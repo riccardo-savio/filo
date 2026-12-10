@@ -41,6 +41,7 @@ from app.services.wiki_files import (
     resolve_page_path,
     slugify,
     split_frontmatter,
+    split_llm_page,
     truncate_transcript,
 )
 from app.services.wiki_git import WikiGit, WikiGitError
@@ -387,7 +388,7 @@ async def _ingest_page(
     content = parse_wiki_page(await _ask(llm, messages))
     if content is None:
         return _entry(name, action, PageOutcome.FAILED, rel_if_exists, _BAD_PAGE)
-    meta, body = split_frontmatter(content)
+    meta, body = split_llm_page(content)
     if not body.strip():
         return _entry(name, action, PageOutcome.SKIPPED, rel_if_exists, _EMPTY_PAGE)
     body = body if body.endswith("\n") else body + "\n"

@@ -77,6 +77,22 @@ def split_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
     return {str(k): v for k, v in meta.items()}, body
 
 
+def split_llm_page(text: str) -> tuple[dict[str, Any] | None, str]:
+    """Split the LLM's page: a leading delimited block never stays in the body.
+
+    A usable mapping is the meta; anything else (broken YAML, a list) is
+    dropped, and Filo's meta is rebuilt from the body.
+    """
+    meta, body = split_frontmatter(text)
+    if meta is not None:
+        return meta, body
+    match = _FRONTMATTER_RE.match(text)
+    if match is None:
+        return None, text
+    body = text[match.end() :]
+    return None, body[1:] if body.startswith("\n") else body
+
+
 def join_frontmatter(meta: dict[str, Any], body: str) -> str:
     dumped = yaml.safe_dump(meta, allow_unicode=True, sort_keys=False)
     return f"---\n{dumped}---\n\n{body}"
