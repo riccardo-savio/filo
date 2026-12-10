@@ -28,7 +28,11 @@ guidano il modello che aggiorna le pagine.
 - Scrivi in italiano, in modo breve e fattuale.
 """
 
+# Obsidian's per-device UI state and its trash folder are not wiki content.
+GITIGNORE_DEFAULT = ".obsidian/workspace*.json\n.trash/\n"
+
 _COMMIT_MESSAGE = "Wiki: struttura iniziale"
+_GITIGNORE_MESSAGE = "Wiki: .gitignore"
 
 
 def ensure_wiki(root: Path) -> WikiGit:
@@ -44,12 +48,21 @@ def ensure_wiki(root: Path) -> WikiGit:
     log_md = root / "log.md"
     if not log_md.exists():
         log_md.write_text("# Diario\n", encoding="utf-8")
+    gitignore = root / ".gitignore"
+    new_gitignore = not gitignore.exists()
+    if new_gitignore:
+        gitignore.write_text(GITIGNORE_DEFAULT, encoding="utf-8")
 
     git = WikiGit(root)
-    if shutil.which("git") is not None and not (root / ".git").exists():
+    if shutil.which("git") is not None:
         try:
-            git.init()
-            git.commit(["WIKI.md", "index.md", "log.md"], _COMMIT_MESSAGE)
+            if not (root / ".git").exists():
+                git.init()
+                git.commit(
+                    ["WIKI.md", "index.md", "log.md", ".gitignore"], _COMMIT_MESSAGE
+                )
+            elif new_gitignore:
+                git.commit([".gitignore"], _GITIGNORE_MESSAGE)
         except WikiGitError as exc:
             log.warning("wiki git setup failed: %s", exc)
     if not git.available():

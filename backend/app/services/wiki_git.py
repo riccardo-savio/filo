@@ -21,7 +21,15 @@ _CONFIG = [
 ]
 _TIMEOUT_S = 30
 _STRIPPED_ENV_PREFIXES = ("GIT_AUTHOR_", "GIT_COMMITTER_")
-_STRIPPED_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"}
+_STRIPPED_ENV = {
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+}
 
 
 class WikiGitError(Exception):
@@ -29,11 +37,15 @@ class WikiGitError(Exception):
 
 
 def _env() -> dict[str, str]:
-    return {
+    env = {
         k: v
         for k, v in os.environ.items()
         if k not in _STRIPPED_ENV and not k.startswith(_STRIPPED_ENV_PREFIXES)
     }
+    # Paths are file names (a user may name a file ":x.md" or "*.md"), never
+    # pathspec magic or globs.
+    env["GIT_LITERAL_PATHSPECS"] = "1"
+    return env
 
 
 class WikiGit:

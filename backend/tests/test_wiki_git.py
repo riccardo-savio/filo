@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from app.services import wiki_git
 from app.services.wiki_git import WikiGit, WikiGitError
 from app.services.wiki_setup import ensure_wiki
 
@@ -35,6 +36,38 @@ def test_ensure_wiki_creates_skeleton_and_first_commit(wiki_root: Path) -> None:
     assert _commit_count(wiki_root) == 1
     assert (wiki_root / "WIKI.md").read_text(encoding="utf-8") == "mio"
     assert git.pending_paths() == ["WIKI.md"]
+
+
+def test_ensure_wiki_ignores_obsidian_ui_state(wiki_root: Path) -> None:
+    git = ensure_wiki(wiki_root)
+    gitignore = (wiki_root / ".gitignore").read_text(encoding="utf-8")
+    assert ".obsidian/workspace*.json" in gitignore.splitlines()
+    assert ".trash/" in gitignore.splitlines()
+    assert ".gitignore" in _git(wiki_root, "show", "--name-only", "--format=", "HEAD")
+    (wiki_root / ".obsidian").mkdir()
+    (wiki_root / ".obsidian" / "workspace.json").write_text("{}", encoding="utf-8")
+    (wiki_root / ".obsidian" / "app.json").write_text("{}", encoding="utf-8")
+    (wiki_root / ".trash").mkdir()
+    (wiki_root / ".trash" / "Vecchia.md").write_text("x", encoding="utf-8")
+    assert git.pending_paths() == [".obsidian/app.json"]
+
+
+def test_ensure_wiki_adds_gitignore_to_an_existing_repo(wiki_root: Path) -> None:
+    wiki_root.mkdir(parents=True, exist_ok=True)
+    _git(wiki_root, "init")
+    (wiki_root / "mio.md").write_text("x", encoding="utf-8")
+    _git(wiki_root, "add", "mio.md")
+    _git(wiki_root, "commit", "-m", "mio")
+
+    ensure_wiki(wiki_root)
+
+    assert _git(wiki_root, "log", "-1", "--format=%s").strip() == "Wiki: .gitignore"
+    files = _git(wiki_root, "show", "--name-only", "--format=", "HEAD").split()
+    assert files == [".gitignore"]
+    (wiki_root / ".gitignore").write_text("mio\n", encoding="utf-8")
+    ensure_wiki(wiki_root)
+    assert (wiki_root / ".gitignore").read_text(encoding="utf-8") == "mio\n"
+    assert _git(wiki_root, "log", "-1", "--format=%s").strip() == "Wiki: .gitignore"
 
 
 def test_pending_paths_lists_user_changes(wiki_root: Path) -> None:
@@ -186,3 +219,27 @@ def test_never_falls_through_to_parent_repo(tmp_path: Path) -> None:
     with pytest.raises(WikiGitError):
         git.pending_paths()
     assert _git(parent, "rev-parse", "HEAD") == before
+
+
+def test_env_takes_pathspecs_literally_and_drops_git_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key in (
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_DIR",
+    ):
+        monkeypatch.setenv(key, "x")
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "0")
+    env = wiki_git._env()
+    assert env["GIT_LITERAL_PATHSPECS"] == "1"
+    for key in (
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_DIR",
+    ):
+        assert key not in env

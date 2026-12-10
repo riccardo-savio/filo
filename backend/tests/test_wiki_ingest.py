@@ -213,6 +213,25 @@ async def test_manual_changes_committed_separately(
         assert "pagine/Personale.md" not in _files_in(wiki_root, rev)
 
 
+async def test_root_file_with_pathspec_magic_name_does_not_wedge_ingest(
+    wiki_root: Path, db: Session
+) -> None:
+    ensure_wiki(wiki_root)
+    for name in (":x.md", "*.md"):
+        (wiki_root / name).write_text("mio\n", encoding="utf-8")
+    sid = _session(db)
+
+    await run_ingest(
+        sid, ScriptedLLM([_plan(("Acme", "create")), _page("Acme")]), wiki_root
+    )
+
+    run = load_run(sid)
+    assert run is not None and run.status == RunStatus.DONE, run.error
+    assert _subjects(wiki_root)[3] == "Modifiche manuali"
+    assert _files_in(wiki_root, "HEAD~3") == {":x.md", "*.md"}
+    assert WikiGit(wiki_root).pending_paths() == []
+
+
 async def test_plan_failure_keeps_meeting_committed(
     wiki_root: Path, db: Session
 ) -> None:
@@ -286,6 +305,7 @@ async def test_hostile_page_names(wiki_root: Path, db: Session) -> None:
         if p.is_file() and ".git" not in p.relative_to(wiki_root).parts
     }
     assert written == {
+        ".gitignore",
         "WIKI.md",
         "index.md",
         "log.md",
