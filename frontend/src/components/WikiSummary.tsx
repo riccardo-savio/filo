@@ -44,6 +44,7 @@ export function WikiSummary({
 }) {
   const [run, setRun] = useState<WikiRun | null>(null);
   const [inactive, setInactive] = useState(false);
+  const [connError, setConnError] = useState(false);
   const [busy, setBusy] = useState(false);
   // Bumped to (re)start polling after retry / revert.
   const [pollKey, setPollKey] = useState(0);
@@ -52,20 +53,28 @@ export function WikiSummary({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const started = Date.now();
+    let received = false;
 
     const tick = async () => {
       let next: WikiRun | null = null;
       try {
         next = await api.getWiki(sessionId);
+        setConnError(false);
       } catch {
-        // transient failure: keep polling within the grace window below
+        // Transient failure (network, 5xx): keep polling, keep the last run.
+        if (cancelled) return;
+        setConnError(true);
+        timer = setTimeout(() => void tick(), POLL_MS);
+        return;
       }
       if (cancelled) return;
       if (next) {
+        received = true;
         setRun(next);
         setInactive(false);
         if (next.status !== "pending" && next.status !== "running") return;
-      } else if (Date.now() - started >= NOT_FOUND_GRACE_MS) {
+      } else if (!received && Date.now() - started >= NOT_FOUND_GRACE_MS) {
+        // 404 for the whole grace window: no wiki for this session.
         setInactive(true);
         return;
       }
@@ -109,11 +118,16 @@ export function WikiSummary({
       className="rounded-xl bg-white shadow-sm border border-slate-200 p-4 space-y-3"
     >
       <p className="text-sm font-semibold text-slate-700">{statusLine(run)}</p>
+      {connError && (
+        <p className="text-xs text-amber-700">
+          Connessione al server non riuscita, riprovo…
+        </p>
+      )}
 
       {run.pages.length > 0 && (
         <ul className="space-y-1 text-sm">
-          {run.pages.map((p) => (
-            <li key={p.name}>
+          {run.pages.map((p, idx) => (
+            <li key={`${idx}-${p.name}`}>
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="font-medium text-slate-800">{p.name}</span>
                 {p.outcome === "review" && p.removed.length > 0 ? (

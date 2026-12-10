@@ -1,13 +1,21 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import type { WikiRun } from "../lib/types";
 import { WikiSummary } from "./WikiSummary";
 
 vi.mock("../lib/api", () => ({
   api: { getWiki: vi.fn(), retryWiki: vi.fn(), revertWiki: vi.fn() },
   ApiError: class ApiError extends Error {
-    detail = "";
+    detail: string;
+    constructor(
+      readonly status: number,
+      body: string,
+      statusText: string,
+    ) {
+      super(`${status} ${statusText}: ${body}`);
+      this.detail = (JSON.parse(body) as { detail: string }).detail;
+    }
   },
 }));
 
@@ -145,5 +153,71 @@ describe("WikiSummary", () => {
     render(<WikiSummary sessionId="s" />);
     await flush(11_000);
     expect(screen.getByText("Wiki non attiva")).toBeTruthy();
+  });
+
+  it("keeps polling after a transient failure past the grace window", async () => {
+    vi.mocked(api.getWiki).mockResolvedValue(run({ status: "running" }));
+    render(<WikiSummary sessionId="s" />);
+    await flush(11_000);
+    vi.mocked(api.getWiki)
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue(run());
+    await flush(1500);
+    expect(screen.queryByText("Wiki non attiva")).toBeNull();
+    await flush(1500);
+    expect(screen.getByText("Wiki aggiornata")).toBeTruthy();
+    expect(screen.queryByText("Wiki non attiva")).toBeNull();
+  });
+
+  it("shows a connection line on a failed poll and keeps the last run", async () => {
+    vi.mocked(api.getWiki)
+      .mockResolvedValueOnce(run({ status: "running" }))
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue(run({ status: "running" }));
+    render(<WikiSummary sessionId="s" />);
+    await flush(0);
+    await flush(1500);
+    expect(screen.getByText("Aggiornamento wiki in corso…")).toBeTruthy();
+    expect(
+      screen.getByText("Connessione al server non riuscita, riprovo…"),
+    ).toBeTruthy();
+  });
+
+  it("reports the backend detail of a 409 from retry and revert", async () => {
+    vi.mocked(api.getWiki).mockResolvedValue(
+      run({ status: "failed", can_retry: true, can_revert: true }),
+    );
+    vi.mocked(api.retryWiki).mockRejectedValue(
+      new ApiError(
+        409,
+        JSON.stringify({ detail: "aggiornamento già in corso" }),
+        "Conflict",
+      ),
+    );
+    vi.mocked(api.revertWiki).mockRejectedValue(
+      new ApiError(
+        409,
+        JSON.stringify({ detail: "conflitto: pagina modificata" }),
+        "Conflict",
+      ),
+    );
+    const onError = vi.fn();
+    render(<WikiSummary sessionId="s" onError={onError} />);
+    await flush(0);
+    fireEvent.click(screen.getByText("Riprova"));
+    await flush(0);
+    expect(onError).toHaveBeenLastCalledWith("aggiornamento già in corso");
+    fireEvent.click(screen.getByText("Annulla aggiornamento"));
+    await flush(0);
+    expect(onError).toHaveBeenLastCalledWith("conflitto: pagina modificata");
+  });
+
+  it("does not poll after unmount", async () => {
+    vi.mocked(api.getWiki).mockResolvedValue(run({ status: "running" }));
+    const { unmount } = render(<WikiSummary sessionId="s" />);
+    await flush(0);
+    unmount();
+    await flush(10_000);
+    expect(api.getWiki).toHaveBeenCalledTimes(1);
   });
 });
