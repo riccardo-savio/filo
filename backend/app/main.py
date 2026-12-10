@@ -44,7 +44,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # singleton slot is freed even if the socket handler is cancelled.
     runtime = manager.current()
     if runtime is not None:
-        await manager.stop_session(runtime.session_id)
+        try:
+            await manager.stop_session(runtime.session_id)
+        except Exception:
+            log.exception("failed to pause the live session on shutdown")
 
 
 app = FastAPI(title="filo", lifespan=lifespan)

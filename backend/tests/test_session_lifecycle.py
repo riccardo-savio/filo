@@ -137,8 +137,20 @@ def test_end_stops_live_runtime_and_closes_socket(client: TestClient) -> None:
     assert second.json()["ended_at"] == ended_at
 
 
-def test_shutdown_pauses_live_session(db: Session) -> None:
+def test_shutdown_pauses_live_session(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api import ws as ws_module
     from app.main import app
+
+    original = ws_module._pause_and_detach
+
+    async def slow_pause_and_detach(runtime: SessionRuntime) -> None:
+        # Keep the handler's own cleanup pending when the app shuts down.
+        await asyncio.sleep(0.3)
+        await original(runtime)
+
+    monkeypatch.setattr(ws_module, "_pause_and_detach", slow_pause_and_detach)
 
     with TestClient(app) as c:
         session_id = _create(c)
@@ -147,7 +159,7 @@ def test_shutdown_pauses_live_session(db: Session) -> None:
                 ws.receive_json()
             ws.send_json({"type": "transcript_text", "text": "Buongiorno a tutti"})
             assert ws.receive_json()["type"] == "transcript_set"
-            # Leave the app context with the socket still open.
+        # Leaving the app context now races the slow handler cleanup.
     row = db.get(SessionModel, session_id)
     assert row is not None
     db.refresh(row)
