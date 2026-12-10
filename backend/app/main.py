@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.db import init_db
 from app.core.logging import configure_logging
 from app.seeds.templates import seed_default_templates
+from app.services.session_manager import manager
 from app.services.wiki_runner import recover_interrupted
 from app.services.wiki_setup import ensure_wiki
 
@@ -39,6 +40,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             log.exception("wiki run recovery failed")
     log.info("filo backend ready")
     yield
+    # Pause (not end) any live session so its transcript is saved and the
+    # singleton slot is freed even if the socket handler is cancelled.
+    runtime = manager.current()
+    if runtime is not None:
+        await manager.stop_session(runtime.session_id)
 
 
 app = FastAPI(title="filo", lifespan=lifespan)

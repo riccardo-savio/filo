@@ -137,6 +137,25 @@ def test_end_stops_live_runtime_and_closes_socket(client: TestClient) -> None:
     assert second.json()["ended_at"] == ended_at
 
 
+def test_shutdown_pauses_live_session(db: Session) -> None:
+    from app.main import app
+
+    with TestClient(app) as c:
+        session_id = _create(c)
+        with c.websocket_connect(f"/ws/sessions/{session_id}") as ws:
+            for _ in range(4):
+                ws.receive_json()
+            ws.send_json({"type": "transcript_text", "text": "Buongiorno a tutti"})
+            assert ws.receive_json()["type"] == "transcript_set"
+            # Leave the app context with the socket still open.
+    row = db.get(SessionModel, session_id)
+    assert row is not None
+    db.refresh(row)
+    assert row.ended_at is None
+    assert "Buongiorno a tutti" in row.transcript
+    assert manager.current() is None
+
+
 def test_end_unknown_session_is_404(client: TestClient) -> None:
     assert client.post("/api/sessions/nope/end").status_code == 404
 
