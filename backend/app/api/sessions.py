@@ -22,6 +22,7 @@ from app.services.item_transitions import (
     apply_transition,
 )
 from app.services.session_manager import manager
+from app.services.wiki_runner import schedule_ingest
 
 log = logging.getLogger(__name__)
 
@@ -68,16 +69,19 @@ def get_session(session_id: str, db: DbSession) -> SessionModel:
 async def end_session(session_id: str) -> SessionOut:
     """Explicitly end a session: the only way a session ends (idempotent)."""
     await manager.stop_session(session_id)
-    return await asyncio.to_thread(_end_session_sync, session_id)
+    out, ended_now = await asyncio.to_thread(_end_session_sync, session_id)
+    if ended_now:
+        await schedule_ingest(session_id)
+    return out
 
 
-def _end_session_sync(session_id: str) -> SessionOut:
+def _end_session_sync(session_id: str) -> tuple[SessionOut, bool]:
     with SessionLocal() as db:
         if db.get(SessionModel, session_id) is None:
             raise HTTPException(status_code=404, detail="session not found")
-        mark_ended(session_id)
+        ended_now = mark_ended(session_id)
         db.expire_all()
-        return SessionOut.model_validate(db.get(SessionModel, session_id))
+        return SessionOut.model_validate(db.get(SessionModel, session_id)), ended_now
 
 
 # --------------------------------------------------------------------- templates

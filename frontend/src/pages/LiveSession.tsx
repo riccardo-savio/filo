@@ -6,6 +6,7 @@ import { DevLog } from "../components/DevLog";
 import { SessionControls } from "../components/SessionControls";
 import { Suggestions } from "../components/Suggestions";
 import { Transcript } from "../components/Transcript";
+import { WikiSummary } from "../components/WikiSummary";
 import { useAudioCapture } from "../hooks/useAudioCapture";
 import { useBrowserSpeech } from "../hooks/useBrowserSpeech";
 import { useDemoTranscript } from "../hooks/useDemoTranscript";
@@ -238,7 +239,8 @@ export function LiveSession({ session, onExit }: Props) {
               Appunti
             </h2>
           </header>
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {ended && <WikiSummary sessionId={session.id} onError={setError} />}
             {notesLoaded ? (
               <Notes
                 sessionId={session.id}

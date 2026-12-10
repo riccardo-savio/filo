@@ -214,3 +214,34 @@ def parse_notes(raw: dict[str, Any] | None) -> list[NoteOp] | None:
         except ValidationError:
             continue
     return ops
+
+
+# --------------------------------------------------------------------- wiki
+
+
+class PlannedPage(BaseModel):
+    name: str
+    action: Literal["create", "update"]
+    reason: str = ""
+
+    _name = field_validator("name", mode="before")(_strip_required)
+    _reason = field_validator("reason", mode="before")(_text_or_empty)
+
+
+def parse_wiki_plan(raw: dict[str, Any] | None) -> list[PlannedPage] | None:
+    if raw is None:
+        return None
+    pages_raw = _list_field(raw, "pages", required=True)
+    if pages_raw is None:
+        return None
+    pages, _ = _valid_entries(pages_raw, PlannedPage)
+    return pages
+
+
+def parse_wiki_page(raw: dict[str, Any] | None) -> str | None:
+    if raw is None:
+        return None
+    content = raw.get("content")
+    if not isinstance(content, str) or not content.strip():
+        return None
+    return content

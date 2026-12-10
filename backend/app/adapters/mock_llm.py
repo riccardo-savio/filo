@@ -16,8 +16,9 @@ import re
 import unicodedata
 from typing import Any
 
-from app.prompts import classifier, corrector, extractor, notes
+from app.prompts import classifier, corrector, extractor, notes, wiki_page, wiki_plan
 from app.services.note_rules import normalize
+from app.services.wiki_files import join_frontmatter, split_frontmatter
 
 # Share of an item's keywords that must appear in the transcript.
 DISCUSSED_SCORE = 0.5
@@ -150,6 +151,47 @@ def _notes(user_prompt: str) -> dict[str, Any]:
     return {"ops": ops}
 
 
+_MEETING_LINE = re.compile(r"^MEETING: (.*) \(\d{4}-\d{2}-\d{2}\)$", re.MULTILINE)
+_INDEX_LINK = re.compile(r"^- \[\[(.+?)\]\]", re.MULTILINE)
+_LINK_DATE = re.compile(r"\[\[riunioni/(\d{4}-\d{2}-\d{2})-")
+
+
+def _wiki_plan(user_prompt: str) -> dict[str, Any]:
+    """Plan a single page named after the meeting."""
+    match = _MEETING_LINE.search(user_prompt)
+    title = match.group(1).strip() if match else "Riunione"
+    index = user_prompt.partition("\nINDEX:\n")[2].partition("\nMEETING: ")[0]
+    known = {name.strip().casefold() for name in _INDEX_LINK.findall(index)}
+    action = "update" if title.casefold() in known else "create"
+    return {"pages": [{"name": title, "action": action, "reason": "Riunione"}]}
+
+
+def _section(user_prompt: str, start: str, end: str) -> str:
+    return user_prompt.partition(f"\n{start}\n")[2].partition(f"\n{end}\n")[0]
+
+
+def _wiki_page(user_prompt: str) -> dict[str, Any]:
+    """Keep the current body and append the notes under a dated heading."""
+    link = user_prompt.partition("\nMEETING LINK: ")[2].partition("\n")[0].strip()
+    current = _section(user_prompt, "CURRENT CONTENT:", "NOTES:")
+    notes_part = _section(user_prompt, "NOTES:", "TRANSCRIPT:")
+    body = "" if current == "(new page)" else split_frontmatter(current)[1].rstrip("\n")
+    present = {line.strip() for line in body.splitlines()}
+    day_match = _LINK_DATE.search(link)
+    heading = f"## {day_match.group(1) if day_match else link}"
+    additions = [
+        f"{line.strip()} ({link})"
+        for line in notes_part.splitlines()
+        if line.strip().startswith("- ") and f"{line.strip()} ({link})" not in present
+    ]
+    if additions:
+        if heading not in present:
+            body = f"{body}\n\n{heading}" if body else heading
+        body = body + "\n" + "\n".join(additions)
+    meta = {"tipo": "tema", "sintesi": f"Appunti da {link}"}
+    return {"content": join_frontmatter(meta, body + "\n")}
+
+
 class MockLLMAdapter:
     async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
         system = messages[0]["content"] if messages else None
@@ -162,6 +204,10 @@ class MockLLMAdapter:
             return {"obsolete": [], "new": []}
         if system == notes.SYSTEM_PROMPT:
             return _notes(user)
+        if system == wiki_plan.SYSTEM_PROMPT:
+            return _wiki_plan(user)
+        if system == wiki_page.SYSTEM_PROMPT:
+            return _wiki_page(user)
         return None
 
     async def aclose(self) -> None:

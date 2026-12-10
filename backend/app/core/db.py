@@ -25,7 +25,13 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, futu
 
 def init_db() -> None:
     # Import models so that they are registered on Base.metadata
-    from app.models import checklist_item, note, session, template  # noqa: F401
+    from app.models import (  # noqa: F401
+        checklist_item,
+        note,
+        session,
+        template,
+        wiki_run,
+    )
 
     Base.metadata.create_all(bind=engine)
 
