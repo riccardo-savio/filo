@@ -18,7 +18,7 @@ from app.models.wiki_run import PageOutcome, RunStatus
 from app.prompts import wiki_page
 from app.services import wiki_ingest
 from app.services.wiki_files import split_frontmatter
-from app.services.wiki_git import WikiGit
+from app.services.wiki_git import WikiGit, WikiGitError
 from app.services.wiki_ingest import load_run, run_ingest
 from app.services.wiki_setup import ensure_wiki
 from tests.fakes import ScriptedLLM
@@ -528,6 +528,70 @@ async def test_written_page_edited_later_stays_out_of_filo_commits(
     assert run is not None
     assert run.wiki_commits == [_shas(wiki_root)[i] for i in (3, 2, 0)]
     assert WikiGit(wiki_root).pending_paths() == []
+
+
+async def test_failed_page_commit_restores_the_file(
+    wiki_root: Path, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ensure_wiki(wiki_root)
+    seeded = "# Acme\n\n- Referente: Rossi\n"
+    _seed_page(wiki_root, "Acme", seeded)
+    real_commit = WikiGit.commit
+
+    def flaky_commit(self: WikiGit, paths: list[str], message: str) -> str | None:
+        if "—" in message:  # the per-page commits, e.g. index.lock held
+            raise WikiGitError("git commit failed: index.lock exists")
+        return real_commit(self, paths, message)
+
+    monkeypatch.setattr(WikiGit, "commit", flaky_commit)
+    sid = _session(db)
+    llm = ScriptedLLM(
+        [
+            _plan(("Acme", "update"), ("Rossi", "create")),
+            _page("Acme", "Referente: Rossi", "testo di Filo"),
+            _page("Rossi", "testo di Filo"),
+        ]
+    )
+
+    await run_ingest(sid, llm, wiki_root)
+
+    run = load_run(sid)
+    assert run is not None
+    assert run.status == RunStatus.DONE
+    assert [p["outcome"] for p in run.pages] == [PageOutcome.FAILED] * 2
+    assert (wiki_root / "pagine" / "Acme.md").read_text(encoding="utf-8") == seeded
+    assert not (wiki_root / "pagine" / "Rossi.md").exists()
+    assert "Modifiche manuali" not in _subjects(wiki_root)
+    for sha in _shas(wiki_root):
+        assert "- testo di Filo" not in _added_lines(wiki_root, sha)
+    assert _subjects(wiki_root)[0] == "Wiki: Sync Acme"
+    assert run.wiki_commits == [_shas(wiki_root)[0]]
+    assert WikiGit(wiki_root).pending_paths() == []
+
+
+async def test_unrecorded_page_commit_fails_the_run(
+    wiki_root: Path, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ensure_wiki(wiki_root)
+
+    def broken_record(*_: Any) -> None:
+        raise RuntimeError("database bloccato")
+
+    monkeypatch.setattr(wiki_ingest, "_record_commit", broken_record)
+    sid = _session(db)
+
+    await run_ingest(
+        sid, ScriptedLLM([_plan(("Acme", "create")), _page("Acme")]), wiki_root
+    )
+
+    run = load_run(sid)
+    assert run is not None
+    assert run.status == RunStatus.FAILED
+    page_sha = _shas(wiki_root)[0]
+    assert _subjects(wiki_root)[0] == "Wiki: Sync Acme — Acme"
+    assert run.error is not None
+    assert page_sha[:12] in run.error and "non registrato" in run.error
+    assert "database bloccato" in run.error
 
 
 async def test_same_title_same_day_gets_suffix_and_retry_reuses_path(

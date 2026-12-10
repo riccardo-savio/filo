@@ -85,6 +85,19 @@ def _record_commit(session_id: str, sha: str | None) -> None:
             db.commit()
 
 
+class _UnrecordedCommitError(Exception):
+    """A "Wiki:" commit was made but could not be added to ``wiki_commits``."""
+
+
+def _record_or_raise(ctx: "_Ingest", sha: str | None, message: str) -> None:
+    try:
+        _record_commit(ctx.session_id, sha)
+    except Exception as exc:
+        raise _UnrecordedCommitError(
+            f"commit {(sha or '')[:12]} ({message}) non registrato: {exc}"
+        ) from exc
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -273,43 +286,59 @@ async def _plan(
 # ---------------------------------------------------------- step 4: the pages
 
 
-def _digest(path: Path) -> str | None:
+def _read_bytes(path: Path) -> bytes | None:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return path.read_bytes()
     except FileNotFoundError:
         return None
 
 
+def _sha256(data: bytes | None) -> str | None:
+    return None if data is None else hashlib.sha256(data).hexdigest()
+
+
 def _read_page(
     git: WikiGit | None, path: Path, rel: str
-) -> tuple[str | None, str | None, list[str]]:
-    """The raw current text, its hash, and the names of all existing pages.
+) -> tuple[bytes | None, list[str]]:
+    """The page's current bytes (None if missing) and all existing page names.
 
     User edits made since step (a) are committed first: from here on, the
     hash check guards the page.
     """
     _commit_manual(git, [rel])
     names = sorted(p.stem for p in path.parent.glob("*.md"))
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        return None, None, names
-    return raw.decode("utf-8", errors="replace"), hashlib.sha256(raw).hexdigest(), names
+    return _read_bytes(path), names
 
 
-def _write_page(ctx: _Ingest, path: Path, digest: str | None, text: str) -> bool:
+def _write_page(ctx: _Ingest, path: Path, original: bytes | None, text: str) -> bool:
     """Write and commit the page unless it changed since it was read.
 
     Committing right away keeps later user edits to it out of Filo's commits.
+    If the commit fails, the page is put back as it was, so Filo's text is
+    never left behind for a "Modifiche manuali" commit.
     """
-    if _digest(path) != digest:
+    if _sha256(_read_bytes(path)) != _sha256(original):
         return False
     path.write_text(text, encoding="utf-8")
-    if ctx.git is not None:
-        message = f"Wiki: {ctx.meeting.title} — {path.stem}"
+    if ctx.git is None:
+        return True
+    message = f"Wiki: {ctx.meeting.title} — {path.stem}"
+    try:
         sha = ctx.git.commit([f"pagine/{path.name}"], message)
-        _record_commit(ctx.session_id, sha)
+    except Exception:
+        _restore(path, original, text)
+        raise
+    _record_or_raise(ctx, sha, message)
     return True
+
+
+def _restore(path: Path, original: bytes | None, written: str) -> None:
+    if _read_bytes(path) != written.encode("utf-8"):
+        return  # changed again meanwhile: that is the user's, leave it
+    if original is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_bytes(original)
 
 
 def _entry(
@@ -338,7 +367,8 @@ async def _ingest_page(
         skipped = PageOutcome.SKIPPED
         return _entry(target.requested, target.action, skipped, None, _UNSAFE_NAME)
     path, name, rel = target.path, target.path.stem, f"pagine/{target.path.name}"
-    current, digest, existing = await asyncio.to_thread(_read_page, ctx.git, path, rel)
+    original, existing = await asyncio.to_thread(_read_page, ctx.git, path, rel)
+    current = None if original is None else original.decode("utf-8", "replace")
     action = "create" if current is None else "update"
     rel_if_exists = None if current is None else rel
     messages = wiki_page.build_messages(
@@ -360,7 +390,7 @@ async def _ingest_page(
     body = body if body.endswith("\n") else body + "\n"
     meta = normalize_page_meta(meta, body, ctx.meeting_link, date.today())
     text = join_frontmatter(meta, body)
-    if not await asyncio.to_thread(_write_page, ctx, path, digest, text):
+    if not await asyncio.to_thread(_write_page, ctx, path, original, text):
         return _entry(name, action, PageOutcome.CONFLICT, rel, _CONFLICT)
     if current is None:
         return _entry(name, action, PageOutcome.CREATED, rel)
@@ -377,6 +407,8 @@ async def _ingest_pages(
     for target in targets:
         try:
             entry = await _ingest_page(ctx, llm, target)
+        except _UnrecordedCommitError:
+            raise  # the page is committed: only the run can report this
         except Exception as exc:
             log.warning("wiki page %r failed", target.requested, exc_info=True)
             failed = PageOutcome.FAILED
@@ -413,8 +445,8 @@ def _finish_wiki(ctx: _Ingest, entries: list[dict[str, Any]]) -> None:
         previous += "\n"
     log_path.write_text(previous + _log_line(ctx.stem, entries), encoding="utf-8")
     if ctx.git is not None:
-        sha = ctx.git.commit(["index.md", "log.md"], f"Wiki: {ctx.meeting.title}")
-        _record_commit(ctx.session_id, sha)
+        message = f"Wiki: {ctx.meeting.title}"
+        _record_or_raise(ctx, ctx.git.commit(["index.md", "log.md"], message), message)
 
 
 # ----------------------------------------------------------------- the attempt
