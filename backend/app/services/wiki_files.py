@@ -56,18 +56,24 @@ def resolve_page_path(pages_dir: Path, name: str) -> Path | None:
 
 
 def split_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
+    """Split off a leading YAML mapping; anything else is left in the body.
+
+    A delimited block that is not a mapping (broken YAML, a list, plain text)
+    may be the user's own writing, so it is kept: ``(None, text)``.
+    """
     match = _FRONTMATTER_RE.match(text)
     if match is None:
+        return None, text
+    raw = match.group(1) or ""
+    try:
+        meta = {} if not raw.strip() else yaml.safe_load(raw)
+    except yaml.YAMLError:
+        return None, text
+    if not isinstance(meta, dict):
         return None, text
     body = text[match.end() :]
     if body.startswith("\n"):
         body = body[1:]
-    try:
-        meta = yaml.safe_load(match.group(1) or "")
-    except yaml.YAMLError:
-        return None, body
-    if not isinstance(meta, dict):
-        return None, body
     return {str(k): v for k, v in meta.items()}, body
 
 
@@ -77,6 +83,9 @@ def join_frontmatter(meta: dict[str, Any], body: str) -> str:
 
 
 def _first_body_line(body: str) -> str:
+    block = _FRONTMATTER_RE.match(body)  # an unusable frontmatter left in the body
+    if block is not None:
+        body = body[block.end() :]
     for line in body.splitlines():
         stripped = line.strip()
         if stripped and not stripped.startswith("#"):
@@ -110,11 +119,13 @@ def _collapse(line: str) -> str:
 
 
 def removed_lines(old_body: str, new_body: str) -> list[str]:
+    """Old lines with words in them that no new line contains (``---`` is not)."""
     new_lines = [_collapse(line) for line in new_body.splitlines()]
     removed: list[str] = []
     for line in old_body.splitlines():
         key = _collapse(line)
-        if key and not any(key in candidate for candidate in new_lines):
+        has_words = any(c.isalnum() for c in key)
+        if has_words and not any(key in candidate for candidate in new_lines):
             removed.append(line)
     return removed
 

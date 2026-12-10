@@ -397,6 +397,7 @@ async def _ingest_page(
         return _entry(name, action, PageOutcome.CONFLICT, rel, _CONFLICT)
     if current is None:
         return _entry(name, action, PageOutcome.CREATED, rel)
+    # An unusable frontmatter stays in the body, so its lines are compared too.
     removed = removed_lines(split_frontmatter(current)[1], body)
     outcome = PageOutcome.REVIEW if removed else PageOutcome.UPDATED
     return _entry(name, action, outcome, rel, removed=removed)

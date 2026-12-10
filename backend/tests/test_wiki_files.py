@@ -58,8 +58,11 @@ def test_split_frontmatter() -> None:
     assert meta == {"tipo": "tema", "fonti": ["a"]}
     assert body == "Ciao\n"
     assert split_frontmatter("Solo testo") == (None, "Solo testo")
-    assert split_frontmatter("---\na: [unclosed\n---\nx")[0] is None
-    assert split_frontmatter("---\n- a\n- b\n---\nx")[0] is None
+    assert split_frontmatter("---\na: [unclosed\n---\nx") == (
+        None,
+        "---\na: [unclosed\n---\nx",
+    )
+    assert split_frontmatter("---\n- a\n- b\n---\nx") == (None, "---\n- a\n- b\n---\nx")
 
 
 def test_join_frontmatter_roundtrip() -> None:
@@ -154,17 +157,31 @@ def test_frontmatter_roundtrip_with_dashes_in_value() -> None:
     assert split_frontmatter(join_frontmatter(meta, "Corpo\n")) == (meta, "Corpo\n")
 
 
-def test_unusable_frontmatter_block_is_dropped_from_body() -> None:
+def test_unusable_frontmatter_block_is_kept_in_body() -> None:
+    # Only a mapping is frontmatter: any other delimited block may be the
+    # user's own text, so it stays in the body (the sintesi still skips it).
     for text in (
         "---\na: [unclosed\n---\n\n# T\n\nVera riga.\n",
         "---\n- a\n- b\n---\n\n# T\n\nVera riga.\n",
-        "---\n---\n\n# T\n\nVera riga.\n",
+        "---\nQuesta riga la ho scritta io\n---\n\n# T\n\nVera riga.\n",
     ):
         meta, body = split_frontmatter(text)
         assert meta is None
-        assert body == "# T\n\nVera riga.\n"
+        assert body == text
         norm = normalize_page_meta(meta, body, LINK, TODAY)
         assert norm["sintesi"] == "Vera riga."
+
+
+def test_empty_frontmatter_block_is_an_empty_mapping() -> None:
+    assert split_frontmatter("---\n---\n\n# T\n\nVera riga.\n") == (
+        {},
+        "# T\n\nVera riga.\n",
+    )
+
+
+def test_removed_lines_ignores_lines_without_words() -> None:
+    old = "---\nScritta a mano\n---\nAltro testo\n"
+    assert removed_lines(old, "Altro testo\n") == ["Scritta a mano"]
 
 
 def test_build_index_with_broken_frontmatter(tmp_path: Path) -> None:

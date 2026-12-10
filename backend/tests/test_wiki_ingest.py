@@ -370,6 +370,25 @@ async def test_removed_line_marks_review(wiki_root: Path, db: Session) -> None:
     ).read_text(encoding="utf-8")
 
 
+async def test_hand_written_block_at_the_top_is_not_silently_dropped(
+    wiki_root: Path, db: Session
+) -> None:
+    ensure_wiki(wiki_root)
+    _seed_page(
+        wiki_root, "Acme", "---\nQuesta riga la ho scritta io\n---\nAltro testo\n"
+    )
+    sid = _session(db)
+    llm = ScriptedLLM([_plan(("Acme", "update")), _page("Acme", "Altro testo")])
+
+    await run_ingest(sid, llm, wiki_root)
+
+    run = load_run(sid)
+    assert run is not None
+    [page] = run.pages
+    assert page["outcome"] == PageOutcome.REVIEW
+    assert page["removed"] == ["Questa riga la ho scritta io"]
+
+
 class _EditingLLM(ScriptedLLM):
     """Simulates the user: ``edits[i]`` runs while the i-th call is in flight."""
 
