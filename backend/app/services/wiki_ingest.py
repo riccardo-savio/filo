@@ -118,14 +118,26 @@ def _load_meeting(session_id: str) -> _Meeting | None:
 # ------------------------------------------------- step 1: manual changes (a)
 
 
+def _commit_manual(git: WikiGit | None, only: list[str] | None = None) -> None:
+    """Commit the user's uncommitted changes (all, or those among ``only``).
+
+    Run before Filo touches a file, so a user edit never lands in a Filo
+    commit (and is never undone by "Annulla aggiornamento").
+    """
+    if git is None:
+        return
+    pending = git.pending_paths()
+    dirty = pending if only is None else [p for p in pending if p in only]
+    if dirty:
+        git.commit(dirty, "Modifiche manuali")
+
+
 def _open_wiki(root: Path) -> WikiGit | None:
     """Ensure the wiki exists; commit pending user changes. None without git."""
     git = ensure_wiki(root)
     if not git.available():
         return None
-    pending = git.pending_paths()
-    if pending:
-        git.commit(pending, "Modifiche manuali")
+    _commit_manual(git)
     return git
 
 
@@ -174,6 +186,7 @@ def _write_meeting(
 @dataclass(frozen=True)
 class _Ingest:
     root: Path
+    git: WikiGit | None
     meeting: _Meeting
     stem: str
     rules: str
@@ -253,8 +266,15 @@ def _digest(path: Path) -> str | None:
         return None
 
 
-def _read_page(path: Path) -> tuple[str | None, str | None, list[str]]:
-    """The raw current text, its hash, and the names of all existing pages."""
+def _read_page(
+    git: WikiGit | None, path: Path, rel: str
+) -> tuple[str | None, str | None, list[str]]:
+    """The raw current text, its hash, and the names of all existing pages.
+
+    User edits made since step (a) are committed first: from here on, the
+    hash check guards the page.
+    """
+    _commit_manual(git, [rel])
     names = sorted(p.stem for p in path.parent.glob("*.md"))
     try:
         raw = path.read_bytes()
@@ -296,7 +316,7 @@ async def _ingest_page(
         skipped = PageOutcome.SKIPPED
         return _entry(target.requested, target.action, skipped, None, _UNSAFE_NAME)
     path, name, rel = target.path, target.path.stem, f"pagine/{target.path.name}"
-    current, digest, existing = await asyncio.to_thread(_read_page, path)
+    current, digest, existing = await asyncio.to_thread(_read_page, ctx.git, path, rel)
     action = "create" if current is None else "update"
     rel_if_exists = None if current is None else rel
     messages = wiki_page.build_messages(
@@ -359,9 +379,8 @@ def _log_line(stem: str, entries: list[dict[str, Any]]) -> str:
     )
 
 
-def _finish_wiki(
-    ctx: _Ingest, git: WikiGit | None, entries: list[dict[str, Any]]
-) -> str | None:
+def _finish_wiki(ctx: _Ingest, entries: list[dict[str, Any]]) -> str | None:
+    _commit_manual(ctx.git, ["index.md", "log.md"])
     (ctx.root / "index.md").write_text(build_index(ctx.pages_dir), encoding="utf-8")
     log_path = ctx.root / "log.md"
     previous = (
@@ -370,10 +389,12 @@ def _finish_wiki(
     if previous and not previous.endswith("\n"):
         previous += "\n"
     log_path.write_text(previous + _log_line(ctx.stem, entries), encoding="utf-8")
-    if git is None:
+    if ctx.git is None:
         return None
     written = [e["path"] for e in entries if e["outcome"] in _WRITTEN]
-    return git.commit([*written, "index.md", "log.md"], f"Wiki: {ctx.meeting.title}")
+    return ctx.git.commit(
+        [*written, "index.md", "log.md"], f"Wiki: {ctx.meeting.title}"
+    )
 
 
 # ----------------------------------------------------------------- the attempt
@@ -415,7 +436,7 @@ async def _attempt(
         "error": None,
     }
     if only_pages is None:
-        start |= {"pages": [], "commit_sha": None}
+        start["pages"] = []
     run = await asyncio.to_thread(save_run, session_id, **start)
     meeting = await asyncio.to_thread(_load_meeting, session_id)
     if meeting is None:
@@ -438,6 +459,7 @@ async def _attempt(
 
     ctx = _Ingest(
         root=root,
+        git=git,
         meeting=meeting,
         stem=PurePosixPath(meeting_rel).stem,
         rules=await asyncio.to_thread(_read_rules, root),
@@ -452,7 +474,7 @@ async def _attempt(
         return
     results = await _ingest_pages(ctx, llm, targets)
     entries = [entry for _, entry in results]
-    sha = await asyncio.to_thread(_finish_wiki, ctx, git, entries)
+    sha = await asyncio.to_thread(_finish_wiki, ctx, entries)
 
     done: dict[str, Any] = {
         "status": RunStatus.DONE,
@@ -460,7 +482,7 @@ async def _attempt(
         "finished_at": _now(),
     }
     if sha is not None:
-        done["commit_sha"] = sha
+        done["wiki_commits"] = [*run.wiki_commits, sha]
     await asyncio.to_thread(save_run, session_id, **done)
 
 

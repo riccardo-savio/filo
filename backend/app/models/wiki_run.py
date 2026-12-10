@@ -43,8 +43,9 @@ class WikiRun(Base):
     meeting_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     transcript_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     meeting_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # The "Wiki: <title>" commit, the one "Annulla aggiornamento" reverts.
-    commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Every "Wiki: <title>" commit of this run, oldest first, across attempts:
+    # "Annulla aggiornamento" reverts them all, newest first.
+    wiki_commits: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     # One dict per page: name, action, outcome, path, removed, error.
     pages: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, default=list, nullable=False

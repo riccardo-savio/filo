@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -161,7 +162,7 @@ async def test_happy_path_writes_meeting_pages_index_log_and_three_commits(
         "Riunione: Sync Acme",
         "Wiki: struttura iniziale",
     ]
-    assert run.commit_sha == _git(wiki_root, "rev-parse", "HEAD").strip()
+    assert run.wiki_commits == [_git(wiki_root, "rev-parse", "HEAD").strip()]
     assert run.meeting_commit == _git(wiki_root, "rev-parse", "HEAD~1").strip()
     assert _files_in(wiki_root, "HEAD~1") == {
         f"riunioni/{STEM}.md",
@@ -217,7 +218,7 @@ async def test_plan_failure_keeps_meeting_committed(
     assert run.status == RunStatus.FAILED
     assert run.error == "piano non valido o LLM non raggiungibile"
     assert run.finished_at is not None
-    assert run.commit_sha is None
+    assert run.wiki_commits == []
     assert _subjects(wiki_root) == ["Riunione: Sync Acme", "Wiki: struttura iniziale"]
     assert _files_in(wiki_root, "HEAD") == {
         f"riunioni/{STEM}.md",
@@ -362,16 +363,30 @@ async def test_removed_line_marks_review(wiki_root: Path, db: Session) -> None:
 
 
 class _EditingLLM(ScriptedLLM):
-    """Simulates the user editing ``path`` while the page call is in flight."""
+    """Simulates the user: ``edits[i]`` runs while the i-th call is in flight."""
 
-    def __init__(self, responses: list[dict[str, Any] | None], path: Path) -> None:
+    def __init__(
+        self,
+        responses: list[dict[str, Any] | None],
+        edits: dict[int, Callable[[], Any]],
+    ) -> None:
         super().__init__(responses)
-        self.path = path
+        self.edits = edits
 
     async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
-        if self.calls:  # every call after the plan is a page call
-            self.path.write_text("# Acme\n\n- modifica utente\n", encoding="utf-8")
+        if edit := self.edits.get(len(self.calls)):
+            edit()
         return await super().chat_json(messages)
+
+
+def _append(path: Path, text: str) -> None:
+    with path.open("a", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _added_lines(root: Path, rev: str, path: str) -> list[str]:
+    diff = _git(root, "show", "--format=", rev, "--", path)
+    return [line[1:] for line in diff.splitlines() if line.startswith("+")]
 
 
 async def test_concurrent_edit_is_conflict(wiki_root: Path, db: Session) -> None:
@@ -381,7 +396,7 @@ async def test_concurrent_edit_is_conflict(wiki_root: Path, db: Session) -> None
     sid = _session(db)
     llm = _EditingLLM(
         [_plan(("Acme", "update")), _page("Acme", "Referente: Rossi", "LLM")],
-        page_path,
+        {1: lambda: page_path.write_text("# Acme\n\n- modifica utente\n")},
     )
 
     await run_ingest(sid, llm, wiki_root)
@@ -398,6 +413,61 @@ async def test_concurrent_edit_is_conflict(wiki_root: Path, db: Session) -> None
     assert "0 create, 0 aggiornate, 0 da controllare, 1 non riuscite" in (
         wiki_root / "log.md"
     ).read_text(encoding="utf-8")
+
+
+async def test_page_edited_during_plan_call_is_committed_as_manual(
+    wiki_root: Path, db: Session
+) -> None:
+    ensure_wiki(wiki_root)
+    _seed_page(wiki_root, "Acme", "# Acme\n\n- Referente: Rossi\n")
+    page_path = wiki_root / "pagine" / "Acme.md"
+    sid = _session(db)
+    llm = _EditingLLM(
+        [
+            _plan(("Acme", "update")),
+            _page("Acme", "Referente: Rossi", "riga utente", "Go-live"),
+        ],
+        {0: lambda: _append(page_path, "- riga utente\n")},
+    )
+
+    await run_ingest(sid, llm, wiki_root)
+
+    run = load_run(sid)
+    assert run is not None
+    assert [p["outcome"] for p in run.pages] == [PageOutcome.UPDATED]
+    assert _subjects(wiki_root)[:3] == [
+        "Wiki: Sync Acme",
+        "Modifiche manuali",
+        "Riunione: Sync Acme",
+    ]
+    assert _files_in(wiki_root, "HEAD~1") == {"pagine/Acme.md"}
+    assert "- riga utente" in _added_lines(wiki_root, "HEAD~1", "pagine/Acme.md")
+    assert "- riga utente" not in _added_lines(wiki_root, "HEAD", "pagine/Acme.md")
+    # The page prompt saw the user's line, and the page still has it.
+    assert "- riga utente" in llm.calls[1][-1]["content"]
+    assert "- riga utente" in page_path.read_text(encoding="utf-8")
+    assert WikiGit(wiki_root).pending_paths() == []
+
+
+async def test_log_edited_during_page_call_is_committed_as_manual(
+    wiki_root: Path, db: Session
+) -> None:
+    ensure_wiki(wiki_root)
+    log_path = wiki_root / "log.md"
+    sid = _session(db)
+    llm = _EditingLLM(
+        [_plan(("Acme", "create")), _page("Acme")],
+        {1: lambda: _append(log_path, "nota a mano\n")},
+    )
+
+    await run_ingest(sid, llm, wiki_root)
+
+    assert _subjects(wiki_root)[:2] == ["Wiki: Sync Acme", "Modifiche manuali"]
+    assert _files_in(wiki_root, "HEAD~1") == {"log.md"}
+    assert "nota a mano" not in _added_lines(wiki_root, "HEAD", "log.md")
+    text = log_path.read_text(encoding="utf-8")
+    assert "nota a mano" in text and f"{MEETING_LINK}: 1 create" in text
+    assert WikiGit(wiki_root).pending_paths() == []
 
 
 async def test_same_title_same_day_gets_suffix_and_retry_reuses_path(
@@ -461,7 +531,11 @@ async def test_only_pages_redoes_listed_pages_and_keeps_others(
         PageOutcome.CREATED,
     )
     assert (wiki_root / "pagine" / "Rossi.md").is_file()
-    assert run.commit_sha == _git(wiki_root, "rev-parse", "HEAD").strip()
+    # Every "Wiki:" commit of the run is kept, oldest first, so all can be undone.
+    assert run.wiki_commits == [
+        _git(wiki_root, "rev-parse", "HEAD~1").strip(),
+        _git(wiki_root, "rev-parse", "HEAD").strip(),
+    ]
     assert _subjects(wiki_root) == [
         "Wiki: Sync Acme",
         "Wiki: Sync Acme",
@@ -484,7 +558,7 @@ async def test_without_git_writes_files_and_no_commit(
     run = load_run(sid)
     assert run is not None
     assert run.status == RunStatus.DONE
-    assert run.commit_sha is None and run.meeting_commit is None
+    assert run.wiki_commits == [] and run.meeting_commit is None
     assert not (wiki_root / ".git").exists()
     assert (wiki_root / "pagine" / "Acme.md").is_file()
     assert (wiki_root / f"riunioni/{STEM}.md").is_file()
