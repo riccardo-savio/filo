@@ -41,6 +41,11 @@ def _subjects(root: Path) -> list[str]:
     return _git(root, "log", "--format=%s").splitlines()
 
 
+def _shas(root: Path) -> list[str]:
+    """Commit SHAs, newest first (aligned with ``_subjects``)."""
+    return _git(root, "log", "--format=%H").splitlines()
+
+
 def _files_in(root: Path, rev: str) -> set[str]:
     return set(_git(root, "show", "--name-only", "--format=", rev).split("\n")) - {""}
 
@@ -106,7 +111,7 @@ def _seed_page(root: Path, name: str, text: str) -> None:
     WikiGit(root).commit([f"pagine/{name}.md"], "seed")
 
 
-async def test_happy_path_writes_meeting_pages_index_log_and_three_commits(
+async def test_happy_path_writes_meeting_pages_index_log_and_commits(
     wiki_root: Path, db: Session
 ) -> None:
     ensure_wiki(wiki_root)
@@ -157,23 +162,24 @@ async def test_happy_path_writes_meeting_pages_index_log_and_three_commits(
         "2 create, 0 aggiornate, 0 da controllare, 0 non riuscite"
     ) in log_md
 
+    # One commit per written page, then index + log.
     assert _subjects(wiki_root) == [
         "Wiki: Sync Acme",
+        "Wiki: Sync Acme — Rossi",
+        "Wiki: Sync Acme — Acme",
         "Riunione: Sync Acme",
         "Wiki: struttura iniziale",
     ]
-    assert run.wiki_commits == [_git(wiki_root, "rev-parse", "HEAD").strip()]
-    assert run.meeting_commit == _git(wiki_root, "rev-parse", "HEAD~1").strip()
-    assert _files_in(wiki_root, "HEAD~1") == {
+    shas = _shas(wiki_root)
+    assert run.wiki_commits == [shas[2], shas[1], shas[0]]
+    assert run.meeting_commit == shas[3]
+    assert _files_in(wiki_root, "HEAD~3") == {
         f"riunioni/{STEM}.md",
         f"trascrizioni/{STEM}.md",
     }
-    assert _files_in(wiki_root, "HEAD") == {
-        "pagine/Acme.md",
-        "pagine/Rossi.md",
-        "index.md",
-        "log.md",
-    }
+    assert _files_in(wiki_root, "HEAD~2") == {"pagine/Acme.md"}
+    assert _files_in(wiki_root, "HEAD~1") == {"pagine/Rossi.md"}
+    assert _files_in(wiki_root, "HEAD") == {"index.md", "log.md"}
     assert WikiGit(wiki_root).pending_paths() == []
 
     # The plan sees the notes; a new page gets "(new page)" as current content.
@@ -195,14 +201,15 @@ async def test_manual_changes_committed_separately(
 
     await run_ingest(sid, llm, wiki_root)
 
-    assert _subjects(wiki_root)[:3] == [
+    assert _subjects(wiki_root)[:4] == [
         "Wiki: Sync Acme",
+        "Wiki: Sync Acme — Acme",
         "Riunione: Sync Acme",
         "Modifiche manuali",
     ]
-    assert _files_in(wiki_root, "HEAD~2") == {"pagine/Personale.md"}
-    assert "pagine/Personale.md" not in _files_in(wiki_root, "HEAD")
-    assert "pagine/Personale.md" not in _files_in(wiki_root, "HEAD~1")
+    assert _files_in(wiki_root, "HEAD~3") == {"pagine/Personale.md"}
+    for rev in ("HEAD", "HEAD~1", "HEAD~2"):
+        assert "pagine/Personale.md" not in _files_in(wiki_root, rev)
 
 
 async def test_plan_failure_keeps_meeting_committed(
@@ -384,9 +391,17 @@ def _append(path: Path, text: str) -> None:
         f.write(text)
 
 
-def _added_lines(root: Path, rev: str, path: str) -> list[str]:
-    diff = _git(root, "show", "--format=", rev, "--", path)
+def _added_lines(root: Path, rev: str, path: str | None = None) -> list[str]:
+    diff = _git(root, "show", "--format=", rev, "--", *([path] if path else []))
     return [line[1:] for line in diff.splitlines() if line.startswith("+")]
+
+
+def _filo_commits(root: Path) -> list[str]:
+    return [
+        sha
+        for sha, subject in zip(_shas(root), _subjects(root), strict=True)
+        if subject.startswith(("Wiki:", "Riunione:"))
+    ]
 
 
 async def test_concurrent_edit_is_conflict(wiki_root: Path, db: Session) -> None:
@@ -408,8 +423,16 @@ async def test_concurrent_edit_is_conflict(wiki_root: Path, db: Session) -> None
     assert page["outcome"] == PageOutcome.CONFLICT
     assert page["path"] == "pagine/Acme.md" and page["error"]
     assert page_path.read_text(encoding="utf-8") == "# Acme\n\n- modifica utente\n"
-    assert "pagine/Acme.md" not in _files_in(wiki_root, "HEAD")
-    assert WikiGit(wiki_root).pending_paths() == ["pagine/Acme.md"]
+    # The user's edit is committed on its own; no Filo commit touches the page.
+    assert _subjects(wiki_root)[:3] == [
+        "Wiki: Sync Acme",
+        "Modifiche manuali",
+        "Riunione: Sync Acme",
+    ]
+    assert _files_in(wiki_root, "HEAD~1") == {"pagine/Acme.md"}
+    for sha in _filo_commits(wiki_root):
+        assert "pagine/Acme.md" not in _files_in(wiki_root, sha)
+    assert WikiGit(wiki_root).pending_paths() == []
     assert "0 create, 0 aggiornate, 0 da controllare, 1 non riuscite" in (
         wiki_root / "log.md"
     ).read_text(encoding="utf-8")
@@ -435,14 +458,16 @@ async def test_page_edited_during_plan_call_is_committed_as_manual(
     run = load_run(sid)
     assert run is not None
     assert [p["outcome"] for p in run.pages] == [PageOutcome.UPDATED]
-    assert _subjects(wiki_root)[:3] == [
+    assert _subjects(wiki_root)[:4] == [
         "Wiki: Sync Acme",
+        "Wiki: Sync Acme — Acme",
         "Modifiche manuali",
         "Riunione: Sync Acme",
     ]
-    assert _files_in(wiki_root, "HEAD~1") == {"pagine/Acme.md"}
-    assert "- riga utente" in _added_lines(wiki_root, "HEAD~1", "pagine/Acme.md")
-    assert "- riga utente" not in _added_lines(wiki_root, "HEAD", "pagine/Acme.md")
+    assert _files_in(wiki_root, "HEAD~2") == {"pagine/Acme.md"}
+    assert "- riga utente" in _added_lines(wiki_root, "HEAD~2", "pagine/Acme.md")
+    for sha in _filo_commits(wiki_root):
+        assert "- riga utente" not in _added_lines(wiki_root, sha)
     # The page prompt saw the user's line, and the page still has it.
     assert "- riga utente" in llm.calls[1][-1]["content"]
     assert "- riga utente" in page_path.read_text(encoding="utf-8")
@@ -464,9 +489,44 @@ async def test_log_edited_during_page_call_is_committed_as_manual(
 
     assert _subjects(wiki_root)[:2] == ["Wiki: Sync Acme", "Modifiche manuali"]
     assert _files_in(wiki_root, "HEAD~1") == {"log.md"}
-    assert "nota a mano" not in _added_lines(wiki_root, "HEAD", "log.md")
+    for sha in _filo_commits(wiki_root):
+        assert "nota a mano" not in _added_lines(wiki_root, sha)
     text = log_path.read_text(encoding="utf-8")
     assert "nota a mano" in text and f"{MEETING_LINK}: 1 create" in text
+    assert WikiGit(wiki_root).pending_paths() == []
+
+
+async def test_written_page_edited_later_stays_out_of_filo_commits(
+    wiki_root: Path, db: Session
+) -> None:
+    ensure_wiki(wiki_root)
+    acme = wiki_root / "pagine" / "Acme.md"
+    sid = _session(db)
+    llm = _EditingLLM(
+        [_plan(("Acme", "create"), ("Rossi", "create")), _page("Acme"), _page("Rossi")],
+        # During the second page's call, the user edits the first (written) page.
+        {2: lambda: _append(acme, "- riga utente\n")},
+    )
+
+    await run_ingest(sid, llm, wiki_root)
+
+    assert _subjects(wiki_root)[:5] == [
+        "Wiki: Sync Acme",
+        "Modifiche manuali",
+        "Wiki: Sync Acme — Rossi",
+        "Wiki: Sync Acme — Acme",
+        "Riunione: Sync Acme",
+    ]
+    assert "- riga utente" not in _added_lines(wiki_root, "HEAD~3")
+    assert _files_in(wiki_root, "HEAD~1") == {"pagine/Acme.md"}
+    assert "- riga utente" in _added_lines(wiki_root, "HEAD~1")
+    for sha in _filo_commits(wiki_root):
+        assert "- riga utente" not in _added_lines(wiki_root, sha)
+    text = acme.read_text(encoding="utf-8")
+    assert "- Fatto nuovo" in text and "- riga utente" in text
+    run = load_run(sid)
+    assert run is not None
+    assert run.wiki_commits == [_shas(wiki_root)[i] for i in (3, 2, 0)]
     assert WikiGit(wiki_root).pending_paths() == []
 
 
@@ -531,18 +591,18 @@ async def test_only_pages_redoes_listed_pages_and_keeps_others(
         PageOutcome.CREATED,
     )
     assert (wiki_root / "pagine" / "Rossi.md").is_file()
-    # Every "Wiki:" commit of the run is kept, oldest first, so all can be undone.
-    assert run.wiki_commits == [
-        _git(wiki_root, "rev-parse", "HEAD~1").strip(),
-        _git(wiki_root, "rev-parse", "HEAD").strip(),
-    ]
     assert _subjects(wiki_root) == [
         "Wiki: Sync Acme",
+        "Wiki: Sync Acme — Rossi",
         "Wiki: Sync Acme",
+        "Wiki: Sync Acme — Acme",
         "Riunione: Sync Acme",
         "Wiki: struttura iniziale",
     ]
-    assert _files_in(wiki_root, "HEAD") == {"pagine/Rossi.md", "index.md", "log.md"}
+    # Every "Wiki:" commit of the run is kept, oldest first, so all can be undone.
+    assert run.wiki_commits == [_shas(wiki_root)[i] for i in (3, 2, 1, 0)]
+    assert _files_in(wiki_root, "HEAD~1") == {"pagine/Rossi.md"}
+    assert _files_in(wiki_root, "HEAD") == {"index.md", "log.md"}
 
 
 async def test_without_git_writes_files_and_no_commit(

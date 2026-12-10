@@ -1,11 +1,14 @@
 """End-of-meeting wiki ingest: one attempt of the pipeline for one session.
 
 Steps, each a small function below: (a) commit the user's manual changes,
-(b) write and commit the meeting files, plan the pages, write each page,
-(c) rewrite the index and log and commit them, then record the outcome in
-``wiki_runs``. Filesystem, git and database work runs in threads; LLM calls
-are awaited directly. LLM output is untrusted: page names are sanitized and
-never leave ``pagine/``.
+(b) write and commit the meeting files, plan the pages, write and commit each
+page on its own, (c) rewrite the index and log and commit them, then record
+the outcome in ``wiki_runs``. Before Filo reads or rewrites a file, pending
+user edits to it are committed as "Modifiche manuali", so no Filo commit
+(all listed in ``wiki_runs.wiki_commits``) ever holds a user edit.
+Filesystem, git and database work runs in threads; LLM calls are awaited
+directly. LLM output is untrusted: page names are sanitized and never leave
+``pagine/``.
 """
 
 import asyncio
@@ -47,7 +50,6 @@ _UNSAFE_NAME = "nome di pagina non valido"
 _BAD_PAGE = "risposta dell'LLM non valida o non raggiungibile"
 _EMPTY_PAGE = "contenuto vuoto"
 _CONFLICT = "pagina modificata durante l'aggiornamento: non sovrascritta"
-_WRITTEN = {PageOutcome.CREATED, PageOutcome.UPDATED, PageOutcome.REVIEW}
 
 
 # ------------------------------------------------------------------ run state
@@ -70,6 +72,17 @@ def save_run(session_id: str, **fields: Any) -> WikiRun:
         db.commit()
         db.refresh(run)
         return run
+
+
+def _record_commit(session_id: str, sha: str | None) -> None:
+    """Append a "Wiki:" commit to the run right away, so it is never lost."""
+    if sha is None:
+        return
+    with SessionLocal() as db:
+        run = db.get(WikiRun, session_id)
+        if run is not None:
+            run.wiki_commits = [*run.wiki_commits, sha]
+            db.commit()
 
 
 def _now() -> datetime:
@@ -185,6 +198,7 @@ def _write_meeting(
 
 @dataclass(frozen=True)
 class _Ingest:
+    session_id: str
     root: Path
     git: WikiGit | None
     meeting: _Meeting
@@ -283,10 +297,18 @@ def _read_page(
     return raw.decode("utf-8", errors="replace"), hashlib.sha256(raw).hexdigest(), names
 
 
-def _write_if_unchanged(path: Path, digest: str | None, text: str) -> bool:
+def _write_page(ctx: _Ingest, path: Path, digest: str | None, text: str) -> bool:
+    """Write and commit the page unless it changed since it was read.
+
+    Committing right away keeps later user edits to it out of Filo's commits.
+    """
     if _digest(path) != digest:
         return False
     path.write_text(text, encoding="utf-8")
+    if ctx.git is not None:
+        message = f"Wiki: {ctx.meeting.title} — {path.stem}"
+        sha = ctx.git.commit([f"pagine/{path.name}"], message)
+        _record_commit(ctx.session_id, sha)
     return True
 
 
@@ -338,7 +360,7 @@ async def _ingest_page(
     body = body if body.endswith("\n") else body + "\n"
     meta = normalize_page_meta(meta, body, ctx.meeting_link, date.today())
     text = join_frontmatter(meta, body)
-    if not await asyncio.to_thread(_write_if_unchanged, path, digest, text):
+    if not await asyncio.to_thread(_write_page, ctx, path, digest, text):
         return _entry(name, action, PageOutcome.CONFLICT, rel, _CONFLICT)
     if current is None:
         return _entry(name, action, PageOutcome.CREATED, rel)
@@ -379,8 +401,9 @@ def _log_line(stem: str, entries: list[dict[str, Any]]) -> str:
     )
 
 
-def _finish_wiki(ctx: _Ingest, entries: list[dict[str, Any]]) -> str | None:
-    _commit_manual(ctx.git, ["index.md", "log.md"])
+def _finish_wiki(ctx: _Ingest, entries: list[dict[str, Any]]) -> None:
+    # Filo's page writes are committed already: anything pending is the user's.
+    _commit_manual(ctx.git)
     (ctx.root / "index.md").write_text(build_index(ctx.pages_dir), encoding="utf-8")
     log_path = ctx.root / "log.md"
     previous = (
@@ -389,12 +412,9 @@ def _finish_wiki(ctx: _Ingest, entries: list[dict[str, Any]]) -> str | None:
     if previous and not previous.endswith("\n"):
         previous += "\n"
     log_path.write_text(previous + _log_line(ctx.stem, entries), encoding="utf-8")
-    if ctx.git is None:
-        return None
-    written = [e["path"] for e in entries if e["outcome"] in _WRITTEN]
-    return ctx.git.commit(
-        [*written, "index.md", "log.md"], f"Wiki: {ctx.meeting.title}"
-    )
+    if ctx.git is not None:
+        sha = ctx.git.commit(["index.md", "log.md"], f"Wiki: {ctx.meeting.title}")
+        _record_commit(ctx.session_id, sha)
 
 
 # ----------------------------------------------------------------- the attempt
@@ -458,6 +478,7 @@ async def _attempt(
         await asyncio.to_thread(save_run, session_id, meeting_commit=meeting_sha)
 
     ctx = _Ingest(
+        session_id=session_id,
         root=root,
         git=git,
         meeting=meeting,
@@ -474,15 +495,13 @@ async def _attempt(
         return
     results = await _ingest_pages(ctx, llm, targets)
     entries = [entry for _, entry in results]
-    sha = await asyncio.to_thread(_finish_wiki, ctx, entries)
+    await asyncio.to_thread(_finish_wiki, ctx, entries)
 
     done: dict[str, Any] = {
         "status": RunStatus.DONE,
         "pages": entries if only_pages is None else _merge_pages(run.pages, results),
         "finished_at": _now(),
     }
-    if sha is not None:
-        done["wiki_commits"] = [*run.wiki_commits, sha]
     await asyncio.to_thread(save_run, session_id, **done)
 
 
