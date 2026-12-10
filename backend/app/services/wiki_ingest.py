@@ -3,9 +3,12 @@
 Steps, each a small function below: (a) commit the user's manual changes,
 (b) write and commit the meeting files, plan the pages, write and commit each
 page on its own, (c) rewrite the index and log and commit them, then record
-the outcome in ``wiki_runs``. Before Filo reads or rewrites a file, pending
-user edits to it are committed as "Modifiche manuali", so no Filo commit
-(all listed in ``wiki_runs.wiki_commits``) ever holds a user edit.
+the outcome in ``wiki_runs``. Only the page commits are listed in
+``wiki_runs.wiki_commits``: they are what "Annulla aggiornamento" reverts (the
+index and log are rebuilt afterwards instead, so reverting an older meeting
+does not conflict with a later one). Before Filo reads or rewrites a file,
+pending user edits to it are committed as "Modifiche manuali", so no Filo
+commit ever holds a user edit.
 Filesystem, git and database work runs in threads; LLM calls are awaited
 directly. LLM output is untrusted: page names are sanitized and never leave
 ``pagine/``.
@@ -75,7 +78,7 @@ def save_run(session_id: str, **fields: Any) -> WikiRun:
 
 
 def _record_commit(session_id: str, sha: str | None) -> None:
-    """Append a "Wiki:" commit to the run right away, so it is never lost."""
+    """Append a page commit to the run right away, so it is never lost."""
     if sha is None:
         return
     with SessionLocal() as db:
@@ -86,7 +89,7 @@ def _record_commit(session_id: str, sha: str | None) -> None:
 
 
 class _UnrecordedCommitError(Exception):
-    """A "Wiki:" commit was made but could not be added to ``wiki_commits``."""
+    """A page commit was made but could not be added to ``wiki_commits``."""
 
 
 def _record_or_raise(ctx: "_Ingest", sha: str | None, message: str) -> None:
@@ -433,20 +436,25 @@ def _log_line(stem: str, entries: list[dict[str, Any]]) -> str:
     )
 
 
-def _finish_wiki(ctx: _Ingest, entries: list[dict[str, Any]]) -> None:
-    # Filo's page writes are committed already: anything pending is the user's.
-    _commit_manual(ctx.git)
-    (ctx.root / "index.md").write_text(build_index(ctx.pages_dir), encoding="utf-8")
-    log_path = ctx.root / "log.md"
+def write_index_and_log(root: Path, log_line: str) -> None:
+    """Rebuild ``index.md`` from the pages and append ``log_line`` to ``log.md``."""
+    (root / "index.md").write_text(build_index(root / "pagine"), encoding="utf-8")
+    log_path = root / "log.md"
     previous = (
         log_path.read_text(encoding="utf-8") if log_path.exists() else "# Diario\n"
     )
     if previous and not previous.endswith("\n"):
         previous += "\n"
-    log_path.write_text(previous + _log_line(ctx.stem, entries), encoding="utf-8")
+    log_path.write_text(previous + log_line, encoding="utf-8")
+
+
+def _finish_wiki(ctx: _Ingest, entries: list[dict[str, Any]]) -> None:
+    # Filo's page writes are committed already: anything pending is the user's.
+    _commit_manual(ctx.git)
+    write_index_and_log(ctx.root, _log_line(ctx.stem, entries))
     if ctx.git is not None:
-        message = f"Wiki: {ctx.meeting.title}"
-        _record_or_raise(ctx, ctx.git.commit(["index.md", "log.md"], message), message)
+        # Not recorded: a revert rebuilds the index and appends to the log.
+        ctx.git.commit(["index.md", "log.md"], f"Wiki: {ctx.meeting.title}")
 
 
 # ----------------------------------------------------------------- the attempt

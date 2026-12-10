@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -9,7 +10,12 @@ from app.services import wiki_runner
 from app.services.wiki_git import WikiGitError
 from app.services.wiki_ingest import load_run
 
+log = logging.getLogger(__name__)
 router = APIRouter()
+
+_REVERT_GIT_FAILED = (
+    "Impossibile annullare: errore di git (dettagli nel log del server)."
+)
 
 _BAD_PAGES = {PageOutcome.FAILED, PageOutcome.CONFLICT}
 
@@ -98,8 +104,13 @@ async def revert_wiki(session_id: str) -> WikiRunOut:
         )
     try:
         reverted = await wiki_runner.revert_run(session_id)
-    except (wiki_runner.RevertNotAllowed, wiki_runner.RunBusy) as exc:
+    except (
+        wiki_runner.RevertNotAllowed,
+        wiki_runner.RunBusy,
+        wiki_runner.RevertConflict,
+    ) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except WikiGitError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        log.warning("wiki revert of %s failed: %s", session_id, exc)
+        raise HTTPException(status_code=409, detail=_REVERT_GIT_FAILED) from exc
     return _to_out(reverted)

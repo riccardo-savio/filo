@@ -171,7 +171,8 @@ async def test_happy_path_writes_meeting_pages_index_log_and_commits(
         "Wiki: struttura iniziale",
     ]
     shas = _shas(wiki_root)
-    assert run.wiki_commits == [shas[2], shas[1], shas[0]]
+    # Only the page commits are recorded: those are what "Annulla" reverts.
+    assert run.wiki_commits == [shas[2], shas[1]]
     assert run.meeting_commit == shas[3]
     assert _files_in(wiki_root, "HEAD~3") == {
         f"riunioni/{STEM}.md",
@@ -526,7 +527,7 @@ async def test_written_page_edited_later_stays_out_of_filo_commits(
     assert "- Fatto nuovo" in text and "- riga utente" in text
     run = load_run(sid)
     assert run is not None
-    assert run.wiki_commits == [_shas(wiki_root)[i] for i in (3, 2, 0)]
+    assert run.wiki_commits == [_shas(wiki_root)[i] for i in (3, 2)]
     assert WikiGit(wiki_root).pending_paths() == []
 
 
@@ -565,7 +566,7 @@ async def test_failed_page_commit_restores_the_file(
     for sha in _shas(wiki_root):
         assert "- testo di Filo" not in _added_lines(wiki_root, sha)
     assert _subjects(wiki_root)[0] == "Wiki: Sync Acme"
-    assert run.wiki_commits == [_shas(wiki_root)[0]]
+    assert run.wiki_commits == []
     assert WikiGit(wiki_root).pending_paths() == []
 
 
@@ -663,8 +664,8 @@ async def test_only_pages_redoes_listed_pages_and_keeps_others(
         "Riunione: Sync Acme",
         "Wiki: struttura iniziale",
     ]
-    # Every "Wiki:" commit of the run is kept, oldest first, so all can be undone.
-    assert run.wiki_commits == [_shas(wiki_root)[i] for i in (3, 2, 1, 0)]
+    # Every page commit of the run is kept, oldest first, so all can be undone.
+    assert run.wiki_commits == [_shas(wiki_root)[i] for i in (3, 1)]
     assert _files_in(wiki_root, "HEAD~1") == {"pagine/Rossi.md"}
     assert _files_in(wiki_root, "HEAD") == {"index.md", "log.md"}
 

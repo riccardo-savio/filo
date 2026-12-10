@@ -3,7 +3,8 @@
 import asyncio
 import time
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from datetime import date
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import httpx
@@ -13,10 +14,10 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.models.wiki_run import RunStatus
 from app.services import wiki_runner
-from app.services.wiki_git import WikiGit
+from app.services.wiki_git import WikiGit, WikiGitError
 from app.services.wiki_ingest import load_run, save_run
 from tests.fakes import ScriptedLLM
-from tests.test_wiki_ingest import _git, _page, _plan, _subjects
+from tests.test_wiki_ingest import _files_in, _git, _page, _plan, _subjects
 
 PLAN_MARK = "CURRENT CONTENT"
 
@@ -52,10 +53,13 @@ def _wait_done(client: TestClient, sid: str) -> dict[str, Any]:
 
 
 def _ingest(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, *llm_responses: Any
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    *llm_responses: Any,
+    title: str = "Sync Acme",
 ) -> str:
     _use_llms(monkeypatch, ScriptedLLM(list(llm_responses)))
-    sid = _new_session(client)
+    sid = _new_session(client, title)
     assert client.post(f"/api/sessions/{sid}/end").status_code == 200
     assert _wait_done(client, sid)["status"] == "done"
     return sid
@@ -203,7 +207,7 @@ def test_revert_keeps_manual_changes(
     assert "[[Personale]]" in index and "Acme" not in index and "Rossi" not in index
     assert WikiGit(wiki_root).pending_paths() == []
     subjects = _subjects(wiki_root)
-    assert subjects[0] == "Wiki: indice dopo annullamento"
+    assert subjects[0] == "Wiki: annullato Sync Acme"
     assert "Modifiche manuali" in subjects
     manual = _git(wiki_root, "show", "--name-only", "--format=", ":/Modifiche manuali")
     assert manual.split() == ["pagine/Personale.md"]
@@ -250,7 +254,7 @@ def test_revert_conflict_is_409_and_run_unchanged(
     resp = client.post(f"/api/sessions/{sid}/wiki/revert")
 
     assert resp.status_code == 409
-    assert "conflitto" in resp.json()["detail"]
+    assert resp.json()["detail"] == wiki_runner.REVERT_CONFLICT
     after = load_run(sid)
     assert after is not None
     assert after.status == RunStatus.DONE
@@ -263,6 +267,94 @@ def test_revert_conflict_is_409_and_run_unchanged(
     assert WikiGit(wiki_root).pending_paths() == []
     assert not (wiki_root / ".git" / "REVERT_HEAD").exists()
     assert client.get(f"/api/sessions/{sid}/wiki").json()["can_revert"] is True
+
+
+def test_revert_older_meeting_keeps_the_later_one(
+    client: TestClient, wiki_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _ingest(
+        client, monkeypatch, _plan(("Acme", "create")), _page("Acme"), title="Uno"
+    )
+    second = _ingest(
+        client, monkeypatch, _plan(("Rossi", "create")), _page("Rossi"), title="Due"
+    )
+
+    resp = client.post(f"/api/sessions/{first}/wiki/revert")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "reverted"
+    assert not (wiki_root / "pagine" / "Acme.md").exists()
+    assert (wiki_root / "pagine" / "Rossi.md").exists()
+    index = (wiki_root / "index.md").read_text(encoding="utf-8")
+    assert "[[Rossi]]" in index and "Acme" not in index
+    run = load_run(first)
+    assert run is not None and run.meeting_path is not None
+    stem = PurePosixPath(run.meeting_path).stem
+    log_md = (wiki_root / "log.md").read_text(encoding="utf-8")
+    assert log_md.endswith(
+        f"- {date.today().isoformat()} — [[riunioni/{stem}]]: aggiornamento annullato\n"
+    )
+    assert _subjects(wiki_root)[0] == "Wiki: annullato Uno"
+    assert _files_in(wiki_root, "HEAD") == {"index.md", "log.md"}
+    assert WikiGit(wiki_root).pending_paths() == []
+    assert run.wiki_commits == [] and run.status == RunStatus.REVERTED
+
+    # The later meeting can still be undone on its own.
+    assert client.get(f"/api/sessions/{second}/wiki").json()["can_revert"] is True
+    assert client.post(f"/api/sessions/{second}/wiki/revert").status_code == 200
+    assert not (wiki_root / "pagine" / "Rossi.md").exists()
+
+
+def test_revert_of_a_page_changed_by_a_later_meeting_is_a_readable_409(
+    client: TestClient, wiki_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _ingest(
+        client, monkeypatch, _plan(("Acme", "create")), _page("Acme"), title="Uno"
+    )
+    _ingest(
+        client,
+        monkeypatch,
+        _plan(("Acme", "update")),
+        _page("Acme", "Fatto nuovo", "Fatto della seconda"),
+        title="Due",
+    )
+    before = load_run(first)
+    assert before is not None
+    head = _git(wiki_root, "rev-parse", "HEAD")
+
+    resp = client.post(f"/api/sessions/{first}/wiki/revert")
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == wiki_runner.REVERT_CONFLICT
+    assert "Impossibile annullare" in resp.json()["detail"]
+    after = load_run(first)
+    assert after is not None
+    assert (after.status, after.wiki_commits) == (RunStatus.DONE, before.wiki_commits)
+    assert _git(wiki_root, "rev-parse", "HEAD") == head
+    assert WikiGit(wiki_root).pending_paths() == []
+    assert not (wiki_root / ".git" / "REVERT_HEAD").exists()
+    text = (wiki_root / "pagine" / "Acme.md").read_text(encoding="utf-8")
+    assert "Fatto della seconda" in text
+
+
+def test_revert_git_failure_keeps_raw_output_out_of_the_answer(
+    client: TestClient,
+    wiki_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sid = _ingest(client, monkeypatch, _plan(("Acme", "create")), _page("Acme"))
+
+    async def broken(session_id: str) -> Any:
+        raise WikiGitError("git commit failed: fatal: index.lock exists")
+
+    monkeypatch.setattr(wiki_runner, "revert_run", broken)
+    resp = client.post(f"/api/sessions/{sid}/wiki/revert")
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"].startswith("Impossibile annullare")
+    assert "index.lock" not in resp.json()["detail"]
+    assert "index.lock" in caplog.text
 
 
 def test_recover_interrupted_marks_failed_and_allows_retry(

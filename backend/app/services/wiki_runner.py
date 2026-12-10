@@ -8,21 +8,30 @@ never lets two runs write the wiki at once. Reverting takes the same lock.
 import asyncio
 import logging
 from collections.abc import Callable
-from pathlib import Path
+from datetime import date
+from pathlib import Path, PurePosixPath
 
 from app.adapters.factory import make_llm_adapter
 from app.adapters.llm import LLMAdapter
 from app.core.config import settings
 from app.core.db import SessionLocal
+from app.models.session import Session as SessionModel
 from app.models.wiki_run import RunStatus, WikiRun
-from app.services.wiki_files import build_index
 from app.services.wiki_git import WikiGit, WikiGitError
-from app.services.wiki_ingest import load_run, run_ingest, save_run
+from app.services.wiki_ingest import (
+    load_run,
+    run_ingest,
+    save_run,
+    write_index_and_log,
+)
 
 log = logging.getLogger(__name__)
 
 INTERRUPTED = "interrotto dal riavvio del server"
-INDEX_AFTER_REVERT = "Wiki: indice dopo annullamento"
+REVERT_CONFLICT = (
+    "Impossibile annullare: una modifica successiva ha toccato le stesse pagine. "
+    "Annulla prima gli aggiornamenti più recenti o modifica le pagine a mano."
+)
 
 llm_factory: Callable[[], LLMAdapter] = lambda: make_llm_adapter(  # noqa: E731
     timeout=settings.wiki_llm_timeout_s
@@ -151,6 +160,10 @@ class RevertNotAllowed(Exception):
     """The run is not in a state that can be reverted."""
 
 
+class RevertConflict(Exception):
+    """A later change touched the same pages: nothing was reverted."""
+
+
 def can_revert(run: WikiRun) -> bool:
     return (
         run.status == RunStatus.DONE
@@ -173,22 +186,43 @@ def _revert_all(session_id: str) -> WikiRun:
     try:
         for sha in reversed(run.wiki_commits):
             made.append(git.revert(sha))
-    except WikiGitError:
+    except WikiGitError as exc:
+        log.warning("wiki revert of %s conflicted: %s", session_id, exc)
         for revert_sha in reversed(made):  # put the wiki back where it started
             try:
                 git.revert(revert_sha)
             except WikiGitError:
                 log.exception("could not undo a partial wiki revert")
                 break
-        raise
+        raise RevertConflict(REVERT_CONFLICT) from exc
 
-    (root / "index.md").write_text(build_index(root / "pagine"), encoding="utf-8")
-    git.commit(["index.md"], INDEX_AFTER_REVERT)
+    stem = PurePosixPath(run.meeting_path or session_id).stem
+    # User edits to index/log made during the reverts stay out of Filo's commit.
+    pending = [p for p in git.pending_paths() if p in ("index.md", "log.md")]
+    if pending:
+        git.commit(pending, "Modifiche manuali")
+    line = (
+        f"- {date.today().isoformat()} — [[riunioni/{stem}]]: aggiornamento annullato\n"
+    )
+    write_index_and_log(root, line)
+    git.commit(
+        ["index.md", "log.md"], f"Wiki: annullato {_meeting_title(session_id, stem)}"
+    )
     return save_run(session_id, wiki_commits=[], status=RunStatus.REVERTED)
 
 
+def _meeting_title(session_id: str, fallback: str) -> str:
+    with SessionLocal() as db:
+        sess = db.get(SessionModel, session_id)
+        return sess.title if sess is not None else fallback
+
+
 async def revert_run(session_id: str) -> WikiRun:
-    """Undo the run's "Wiki:" commits; raises ``WikiGitError`` on a conflict."""
+    """Undo the run's page commits, then rebuild the index and log the undo.
+
+    Raises ``RevertConflict`` when a later change touched the same pages (the
+    wiki is left as it was) and ``WikiGitError`` on other git failures.
+    """
     claim_run(session_id)
     try:
         async with _get_lock():
