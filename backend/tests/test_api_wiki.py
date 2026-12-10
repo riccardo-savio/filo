@@ -6,9 +6,11 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.main import app
 from app.models.wiki_run import RunStatus
 from app.services import wiki_runner
 from app.services.wiki_git import WikiGit
@@ -208,8 +210,25 @@ def test_revert_keeps_manual_changes(
     run = load_run(sid)
     assert run is not None and run.wiki_commits == []
 
-    # a full re-run after the revert starts clean
+    # reverting twice is refused: nothing is left to undo
     assert client.post(f"/api/sessions/{sid}/wiki/revert").status_code == 409
+
+
+def test_retry_after_revert_reruns_everything(
+    client: TestClient, wiki_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = _ingest(client, monkeypatch, _plan(("Acme", "create")), _page("Acme"))
+    assert client.post(f"/api/sessions/{sid}/wiki/revert").status_code == 200
+    assert not (wiki_root / "pagine" / "Acme.md").exists()
+
+    _use_llms(monkeypatch, ScriptedLLM([_plan(("Acme", "create")), _page("Acme")]))
+    assert client.post(f"/api/sessions/{sid}/wiki/retry").status_code == 202
+    body = _wait_done(client, sid)
+
+    assert body["status"] == "done"
+    assert [p["outcome"] for p in body["pages"]] == ["created"]
+    assert (wiki_root / "pagine" / "Acme.md").exists()
+    assert body["can_revert"] is True
 
 
 def test_revert_conflict_is_409_and_run_unchanged(
@@ -269,3 +288,101 @@ def test_recover_interrupted_marks_failed_and_allows_retry(
     _use_llms(monkeypatch, ScriptedLLM([_plan(("Acme", "create")), _page("Acme")]))
     assert client.post(f"/api/sessions/{session_id}/wiki/retry").status_code == 202
     assert _wait_done(client, session_id)["status"] == "done"
+
+
+class _GatedLLM:
+    """Answers every call with a page, but only once ``gate`` is set."""
+
+    def __init__(self) -> None:
+        self.gate = asyncio.Event()
+
+    async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+        await self.gate.wait()
+        return _page("Rossi")
+
+    async def aclose(self) -> None:
+        pass
+
+
+def _async_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://t"
+    )
+
+
+async def test_concurrent_retries_queue_one_job(
+    wiki_root: Path, monkeypatch: pytest.MonkeyPatch, session_id: str
+) -> None:
+    save_run(session_id, status=RunStatus.FAILED, error="x")
+    handed = _use_llms(
+        monkeypatch,
+        ScriptedLLM([_plan(("Acme", "create")), _page("Acme")]),
+        ScriptedLLM([_plan(("Acme", "create")), _page("Acme")]),
+    )
+    async with _async_client() as http:
+        url = f"/api/sessions/{session_id}/wiki/retry"
+        first, second = await asyncio.gather(http.post(url), http.post(url))
+    await wiki_runner.wait_idle()
+
+    assert sorted([first.status_code, second.status_code]) == [202, 409]
+    assert len(handed) == 1
+
+
+async def test_revert_while_retry_is_running_is_409_and_run_kept(
+    wiki_root: Path, monkeypatch: pytest.MonkeyPatch, session_id: str
+) -> None:
+    first = ScriptedLLM(
+        [_plan(("Acme", "create"), ("Rossi", "create")), _page("Acme"), {}]
+    )
+    gated = _GatedLLM()
+    _use_llms(monkeypatch, first, gated)
+    await wiki_runner.schedule_ingest(session_id)
+    await wiki_runner.wait_idle()
+    before = load_run(session_id)
+    assert (
+        before is not None and before.status == RunStatus.DONE and before.wiki_commits
+    )
+
+    async with _async_client() as http:
+        retry = await http.post(f"/api/sessions/{session_id}/wiki/retry")
+        revert = await http.post(f"/api/sessions/{session_id}/wiki/revert")
+        gated.gate.set()
+        await wiki_runner.wait_idle()
+
+    assert retry.status_code == 202
+    assert revert.status_code == 409
+    after = load_run(session_id)
+    assert after is not None and after.status == RunStatus.DONE
+    assert after.wiki_commits[: len(before.wiki_commits)] == before.wiki_commits
+    assert (wiki_root / "pagine" / "Rossi.md").exists()
+
+
+async def test_retry_while_revert_in_progress_is_409_and_run_kept(
+    wiki_root: Path, monkeypatch: pytest.MonkeyPatch, session_id: str
+) -> None:
+    _use_llms(
+        monkeypatch,
+        ScriptedLLM(
+            [_plan(("Acme", "create"), ("Rossi", "create")), _page("Acme"), {}]
+        ),
+    )
+    await wiki_runner.schedule_ingest(session_id)
+    await wiki_runner.wait_idle()
+    before = load_run(session_id)
+    assert before is not None
+
+    wiki_runner.claim_run(session_id)  # what a revert in progress holds
+    try:
+        async with _async_client() as http:
+            resp = await http.post(f"/api/sessions/{session_id}/wiki/retry")
+    finally:
+        wiki_runner.release_run(session_id)
+
+    assert resp.status_code == 409
+    after = load_run(session_id)
+    assert after is not None
+    assert (after.status, after.wiki_commits, after.pages) == (
+        before.status,
+        before.wiki_commits,
+        before.pages,
+    )

@@ -65,13 +65,26 @@ async def get_wiki_run(session_id: str) -> WikiRunOut:
 
 @router.post("/sessions/{session_id}/wiki/retry", status_code=202)
 async def retry_wiki(session_id: str) -> WikiRunOut:
-    run = await _require_run(session_id)
-    if run.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        raise HTTPException(status_code=409, detail="aggiornamento già in corso")
-    if not _can_retry(run):
-        raise HTTPException(status_code=409, detail="niente da riprovare")
-    only = _failed_pages(run) if run.status == RunStatus.DONE else None
-    if not await wiki_runner.schedule_ingest(session_id, only_pages=only):
+    try:
+        wiki_runner.claim_run(session_id)
+    except wiki_runner.RunBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    try:
+        # Read the run only once the claim is held: no revert or other retry
+        # can change it between this check and the scheduling.
+        run = await _require_run(session_id)
+        if run.status in (RunStatus.PENDING, RunStatus.RUNNING):
+            raise HTTPException(status_code=409, detail="aggiornamento già in corso")
+        if not _can_retry(run):
+            raise HTTPException(status_code=409, detail="niente da riprovare")
+        only = _failed_pages(run) if run.status == RunStatus.DONE else None
+        scheduled = await wiki_runner.schedule_ingest(
+            session_id, only_pages=only, claimed=True
+        )
+    except BaseException:
+        wiki_runner.release_run(session_id)  # harmless if already released
+        raise
+    if not scheduled:
         raise HTTPException(status_code=409, detail="wiki disattivato")
     return _to_out(await _require_run(session_id))
 
@@ -85,7 +98,7 @@ async def revert_wiki(session_id: str) -> WikiRunOut:
         )
     try:
         reverted = await wiki_runner.revert_run(session_id)
-    except wiki_runner.RevertNotAllowed as exc:
+    except (wiki_runner.RevertNotAllowed, wiki_runner.RunBusy) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except WikiGitError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

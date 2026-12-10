@@ -29,6 +29,26 @@ llm_factory: Callable[[], LLMAdapter] = lambda: make_llm_adapter(  # noqa: E731
 )
 
 _tasks: set["asyncio.Task[None]"] = set()
+# Sessions with a queued/running ingest or a revert in progress. Checked and
+# added synchronously (no await in between), so concurrent requests cannot
+# both pass the "already in progress" check.
+_busy: set[str] = set()
+
+
+class RunBusy(Exception):
+    """An ingest or revert of this session is already in progress."""
+
+
+def claim_run(session_id: str) -> None:
+    if session_id in _busy:
+        raise RunBusy("aggiornamento già in corso")
+    _busy.add(session_id)
+
+
+def release_run(session_id: str) -> None:
+    _busy.discard(session_id)
+
+
 _lock_for: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 
 
@@ -49,6 +69,13 @@ def _get_lock() -> asyncio.Lock:
 
 
 async def _job(session_id: str, only_pages: list[str] | None) -> None:
+    try:
+        await _locked_job(session_id, only_pages)
+    finally:
+        release_run(session_id)
+
+
+async def _locked_job(session_id: str, only_pages: list[str] | None) -> None:
     async with _get_lock():
         llm: LLMAdapter | None = None
         try:
@@ -70,12 +97,26 @@ async def _job(session_id: str, only_pages: list[str] | None) -> None:
 
 
 async def schedule_ingest(
-    session_id: str, *, only_pages: list[str] | None = None
+    session_id: str, *, only_pages: list[str] | None = None, claimed: bool = False
 ) -> bool:
-    """Mark the run ``pending`` and queue it. False when the wiki is disabled."""
+    """Mark the run ``pending`` and queue it. False when the wiki is disabled.
+
+    Raises ``RunBusy`` if the session is busy; with ``claimed`` the caller
+    already holds the claim (released here on failure, by the job otherwise).
+    """
     if not settings.wiki_enabled:
+        if claimed:
+            release_run(session_id)
         return False
-    await asyncio.to_thread(save_run, session_id, status=RunStatus.PENDING, error=None)
+    if not claimed:
+        claim_run(session_id)
+    try:
+        await asyncio.to_thread(
+            save_run, session_id, status=RunStatus.PENDING, error=None
+        )
+    except BaseException:
+        release_run(session_id)
+        raise
     task = asyncio.create_task(_job(session_id, only_pages))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
@@ -148,5 +189,9 @@ def _revert_all(session_id: str) -> WikiRun:
 
 async def revert_run(session_id: str) -> WikiRun:
     """Undo the run's "Wiki:" commits; raises ``WikiGitError`` on a conflict."""
-    async with _get_lock():
-        return await asyncio.to_thread(_revert_all, session_id)
+    claim_run(session_id)
+    try:
+        async with _get_lock():
+            return await asyncio.to_thread(_revert_all, session_id)
+    finally:
+        release_run(session_id)
