@@ -146,8 +146,8 @@ while Filo was working on it: Filo's version is dropped, yours is kept),
 or unsafe page name). A page name can never point outside `pagine/`.
 
 **Git history.** Filo commits as `Filo <filo@localhost>`, whatever your git
-config says; hooks, commit signing and your user config are ignored, and it
-only ever uses the repository inside the wiki folder, never a parent one. The
+config says: identity, hooks and commit signing are overridden, and it only
+ever uses the repository inside the wiki folder, never a parent one. The
 history reads like this:
 
 - `Modifiche manuali`: your own edits, committed before Filo reads or
@@ -252,9 +252,8 @@ The backend tests cover the classifier state machine, the manual item
 transitions, tolerant parsing of LLM output, the transcript buffer, the
 note ownership rules and notes store, the wiki helpers, git wrapper and ingest
 pipeline (real git, inside a temporary folder), the session pause/resume
-lifecycle, the
-runtime's audio queue and timer loops, the mock LLM, and the REST and
-WebSocket endpoints against a throwaway SQLite database. They never call a
+lifecycle, the runtime's audio queue and timer loops, the mock LLM, and the
+REST and WebSocket endpoints against a throwaway SQLite database. They never call a
 real model: external services are replaced by in-memory fakes.
 
 ### Project layout
