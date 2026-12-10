@@ -1,0 +1,271 @@
+"""Wiki scheduling, REST API, revert and startup recovery."""
+
+import asyncio
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.models.wiki_run import RunStatus
+from app.services import wiki_runner
+from app.services.wiki_git import WikiGit
+from app.services.wiki_ingest import load_run, save_run
+from tests.fakes import ScriptedLLM
+from tests.test_wiki_ingest import _git, _page, _plan, _subjects
+
+PLAN_MARK = "CURRENT CONTENT"
+
+
+def _use_llms(monkeypatch: pytest.MonkeyPatch, *llms: Any) -> list[Any]:
+    """Each ingest takes the next LLM; returns the list of ones handed out."""
+    queue: Iterator[Any] = iter(llms)
+    handed: list[Any] = []
+
+    def factory() -> Any:
+        llm = next(queue)
+        handed.append(llm)
+        return llm
+
+    monkeypatch.setattr(wiki_runner, "llm_factory", factory)
+    return handed
+
+
+def _new_session(client: TestClient, title: str = "Sync Acme") -> str:
+    resp = client.post("/api/sessions", json={"title": title, "items": []})
+    assert resp.status_code == 200
+    return str(resp.json()["id"])
+
+
+def _wait_done(client: TestClient, sid: str) -> dict[str, Any]:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        body = client.get(f"/api/sessions/{sid}/wiki").json()
+        if body["status"] not in ("pending", "running"):
+            return dict(body)
+        time.sleep(0.02)
+    raise AssertionError("wiki run did not finish")
+
+
+def _ingest(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, *llm_responses: Any
+) -> str:
+    _use_llms(monkeypatch, ScriptedLLM(list(llm_responses)))
+    sid = _new_session(client)
+    assert client.post(f"/api/sessions/{sid}/end").status_code == 200
+    assert _wait_done(client, sid)["status"] == "done"
+    return sid
+
+
+def test_end_schedules_one_ingest(
+    client: TestClient, wiki_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handed = _use_llms(
+        monkeypatch, ScriptedLLM([_plan(("Acme", "create")), _page("Acme")])
+    )
+    sid = _new_session(client)
+
+    assert client.post(f"/api/sessions/{sid}/end").status_code == 200
+    assert client.post(f"/api/sessions/{sid}/end").status_code == 200
+    body = _wait_done(client, sid)
+
+    assert len(handed) == 1
+    assert body["status"] == "done"
+    assert body["meeting_path"].startswith(str(wiki_root / "riunioni"))
+    assert body["transcript_path"].startswith(str(wiki_root / "trascrizioni"))
+    assert [p["path"] for p in body["pages"]] == [str(wiki_root / "pagine/Acme.md")]
+    assert (wiki_root / "pagine/Acme.md").exists()
+    assert body["can_revert"] is True and body["can_retry"] is False
+
+
+async def test_wait_idle_awaits_scheduled_ingest(
+    wiki_root: Path, monkeypatch: pytest.MonkeyPatch, session_id: str
+) -> None:
+    _use_llms(monkeypatch, ScriptedLLM([_plan(("Acme", "create")), _page("Acme")]))
+
+    assert await wiki_runner.schedule_ingest(session_id) is True
+    await wiki_runner.wait_idle()
+
+    run = load_run(session_id)
+    assert run is not None and run.status == RunStatus.DONE
+
+
+def test_wiki_disabled_end_does_not_ingest(client: TestClient) -> None:
+    sid = _new_session(client)
+    assert client.post(f"/api/sessions/{sid}/end").status_code == 200
+    assert client.get(f"/api/sessions/{sid}/wiki").status_code == 404
+
+
+class _TimedLLM:
+    """Answers plan/page prompts, recording start and finish of every call."""
+
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    async def chat_json(self, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+        self.events.append("start")
+        await asyncio.sleep(0.05)
+        self.events.append("end")
+        if PLAN_MARK in messages[-1]["content"]:
+            return _page("Acme")
+        return _plan(("Acme", "create"))
+
+    async def aclose(self) -> None:
+        pass
+
+
+def test_two_meetings_ended_back_to_back_run_one_at_a_time(
+    client: TestClient, wiki_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+    _use_llms(monkeypatch, _TimedLLM(events), _TimedLLM(events))
+    first, second = _new_session(client, "Uno"), _new_session(client, "Due")
+
+    client.post(f"/api/sessions/{first}/end")
+    client.post(f"/api/sessions/{second}/end")
+    assert _wait_done(client, first)["status"] == "done"
+    assert _wait_done(client, second)["status"] == "done"
+
+    assert events == ["start", "end"] * (len(events) // 2) and len(events) == 8
+    subjects = _subjects(wiki_root)
+    assert "Riunione: Uno" in subjects and "Riunione: Due" in subjects
+    assert subjects.count("Wiki: Uno") == 1 and subjects.count("Wiki: Due") == 1
+    # Each meeting's files sit in its own commit.
+    for title in ("Uno", "Due"):
+        files = _git(
+            wiki_root, "show", "--name-only", "--format=", f":/Riunione: {title}"
+        ).split()
+        assert len(files) == 2 and all(title.lower() in f for f in files)
+
+
+def test_retry_rules(
+    client: TestClient, wiki_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # failed -> full rerun
+    failing = ScriptedLLM([None])
+    rerun = ScriptedLLM(
+        [_plan(("Acme", "create"), ("Rossi", "create")), _page("Acme"), {}]
+    )
+    partial = ScriptedLLM([_page("Rossi")])
+    _use_llms(monkeypatch, failing, rerun, partial)
+    sid = _new_session(client)
+    client.post(f"/api/sessions/{sid}/end")
+    body = _wait_done(client, sid)
+    assert body["status"] == "failed" and body["can_retry"] is True
+
+    resp = client.post(f"/api/sessions/{sid}/wiki/retry")
+    assert resp.status_code == 202
+    body = _wait_done(client, sid)
+    assert body["status"] == "done"
+    assert [p["outcome"] for p in body["pages"]] == ["created", "failed"]
+    assert body["can_retry"] is True
+
+    # done with a failed page -> only that page, no plan call
+    assert client.post(f"/api/sessions/{sid}/wiki/retry").status_code == 202
+    body = _wait_done(client, sid)
+    assert len(partial.calls) == 1 and PLAN_MARK in partial.calls[0][-1]["content"]
+    assert [p["outcome"] for p in body["pages"]] == ["created", "created"]
+    assert body["can_retry"] is False
+
+    # done and clean -> 409
+    assert client.post(f"/api/sessions/{sid}/wiki/retry").status_code == 409
+    assert client.post("/api/sessions/nope/wiki/retry").status_code == 404
+
+
+def test_revert_keeps_manual_changes(
+    client: TestClient, wiki_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = _ingest(
+        client,
+        monkeypatch,
+        _plan(("Acme", "create"), ("Rossi", "create")),
+        _page("Acme"),
+        _page("Rossi"),
+    )
+    (wiki_root / "pagine" / "Personale.md").write_text(
+        "# Personale\n\n- scritto a mano\n", encoding="utf-8"
+    )
+
+    resp = client.post(f"/api/sessions/{sid}/wiki/revert")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "reverted"
+    assert body["can_revert"] is False and body["can_retry"] is True
+    assert not (wiki_root / "pagine" / "Acme.md").exists()
+    assert not (wiki_root / "pagine" / "Rossi.md").exists()
+    assert (wiki_root / "pagine" / "Personale.md").exists()
+    index = (wiki_root / "index.md").read_text(encoding="utf-8")
+    assert "[[Personale]]" in index and "Acme" not in index and "Rossi" not in index
+    assert WikiGit(wiki_root).pending_paths() == []
+    subjects = _subjects(wiki_root)
+    assert subjects[0] == "Wiki: indice dopo annullamento"
+    assert "Modifiche manuali" in subjects
+    manual = _git(wiki_root, "show", "--name-only", "--format=", ":/Modifiche manuali")
+    assert manual.split() == ["pagine/Personale.md"]
+    run = load_run(sid)
+    assert run is not None and run.wiki_commits == []
+
+    # a full re-run after the revert starts clean
+    assert client.post(f"/api/sessions/{sid}/wiki/revert").status_code == 409
+
+
+def test_revert_conflict_is_409_and_run_unchanged(
+    client: TestClient, wiki_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = _ingest(
+        client,
+        monkeypatch,
+        _plan(("Acme", "create"), ("Rossi", "create")),
+        _page("Acme"),
+        _page("Rossi"),
+    )
+    before = load_run(sid)
+    assert before is not None
+    # A manual edit of a page Filo created makes reverting its commit conflict.
+    acme = wiki_root / "pagine" / "Acme.md"
+    acme.write_text(acme.read_text(encoding="utf-8") + "- mia nota\n", encoding="utf-8")
+
+    resp = client.post(f"/api/sessions/{sid}/wiki/revert")
+
+    assert resp.status_code == 409
+    assert "conflitto" in resp.json()["detail"]
+    after = load_run(sid)
+    assert after is not None
+    assert after.status == RunStatus.DONE
+    assert after.wiki_commits == before.wiki_commits
+    # Reverts already made were undone: the wiki is as before, manual edit kept.
+    assert "mia nota" in acme.read_text(encoding="utf-8")
+    assert (wiki_root / "pagine" / "Rossi.md").exists()
+    index = (wiki_root / "index.md").read_text(encoding="utf-8")
+    assert "[[Acme]]" in index and "[[Rossi]]" in index
+    assert WikiGit(wiki_root).pending_paths() == []
+    assert not (wiki_root / ".git" / "REVERT_HEAD").exists()
+    assert client.get(f"/api/sessions/{sid}/wiki").json()["can_revert"] is True
+
+
+def test_recover_interrupted_marks_failed_and_allows_retry(
+    client: TestClient,
+    wiki_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    session_id: str,
+    session_with_items: Callable[[int], str],
+) -> None:
+    other = session_with_items(0)
+    save_run(session_id, status=RunStatus.RUNNING)
+    save_run(other, status=RunStatus.DONE)
+
+    assert wiki_runner.recover_interrupted() == 1
+
+    body = client.get(f"/api/sessions/{session_id}/wiki").json()
+    assert body["status"] == "failed"
+    assert body["error"] == "interrotto dal riavvio del server"
+    assert body["can_retry"] is True
+    done = load_run(other)
+    assert done is not None and done.status == RunStatus.DONE
+
+    _use_llms(monkeypatch, ScriptedLLM([_plan(("Acme", "create")), _page("Acme")]))
+    assert client.post(f"/api/sessions/{session_id}/wiki/retry").status_code == 202
+    assert _wait_done(client, session_id)["status"] == "done"
