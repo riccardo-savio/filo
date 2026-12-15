@@ -67,6 +67,16 @@
   .label {
     @apply text-[11px] font-semibold uppercase tracking-widest text-ink-300;
   }
+  .slide-in-right {
+    animation: slide-in-right 180ms ease-out;
+  }
+}
+
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
