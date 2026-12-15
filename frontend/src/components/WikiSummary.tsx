@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { obsidianUrl } from "../lib/obsidian";
+import { IconExternal } from "./icons";
 import type { WikiPageOutcome, WikiRun } from "../lib/types";
 
 const POLL_MS = 1500;
@@ -33,7 +34,17 @@ function errorText(e: unknown): string {
   return e instanceof ApiError ? e.detail : "Operazione wiki non riuscita";
 }
 
-const LINK = "text-indigo-600 hover:underline";
+const OUTCOME_STYLE: Record<WikiPageOutcome, string> = {
+  created: "border-ok/40 bg-ok/10 text-ok",
+  updated: "border-cyan/40 bg-cyan/10 text-cyan",
+  review: "border-warn/40 bg-warn/10 text-warn",
+  conflict: "border-bad/40 bg-bad/10 text-bad",
+  failed: "border-bad/40 bg-bad/10 text-bad",
+  skipped: "border-ink-600 bg-ink-700 text-ink-300",
+};
+
+const LINK =
+  "focus-ring inline-flex items-center gap-1 rounded text-violet-300 hover:underline";
 
 export function WikiSummary({
   sessionId,
@@ -104,22 +115,21 @@ export function WikiSummary({
   );
 
   if (inactive) {
-    return <p className="text-sm text-slate-500">Wiki non attiva</p>;
+    return <p className="text-sm text-ink-300">Wiki non attiva</p>;
   }
   if (!run) {
     return (
-      <p className="text-sm text-slate-500">Preparazione aggiornamento wiki…</p>
+      <p className="text-sm text-ink-300">Preparazione aggiornamento wiki…</p>
     );
   }
 
   return (
-    <section
-      aria-label="Aggiornamento wiki"
-      className="rounded-xl bg-white shadow-sm border border-slate-200 p-4 space-y-3"
-    >
-      <p className="text-sm font-semibold text-slate-700">{statusLine(run)}</p>
+    <section aria-label="Aggiornamento wiki" className="panel space-y-3 p-4">
+      <p className="font-display text-sm font-semibold text-white">
+        {statusLine(run)}
+      </p>
       {connError && (
-        <p className="text-xs text-amber-700">
+        <p className="text-xs text-warn">
           Connessione al server non riuscita, riprovo…
         </p>
       )}
@@ -129,30 +139,33 @@ export function WikiSummary({
           {run.pages.map((p, idx) => (
             <li key={`${idx}-${p.name}`}>
               <div className="flex flex-wrap items-baseline gap-2">
-                <span className="font-medium text-slate-800">{p.name}</span>
+                <span className="font-medium text-white">{p.name}</span>
                 {p.outcome === "review" && p.removed.length > 0 ? (
                   <details>
-                    <summary className="cursor-pointer text-amber-700">
+                    <summary
+                      className={`chip cursor-pointer ${OUTCOME_STYLE[p.outcome]}`}
+                    >
                       {OUTCOME_LABEL[p.outcome]}
                     </summary>
-                    <ul className="mt-1 list-disc pl-5 text-slate-600">
+                    <ul className="mt-1 list-disc pl-5 text-ink-300">
                       {p.removed.map((line, i) => (
                         <li key={i}>{line}</li>
                       ))}
                     </ul>
                   </details>
                 ) : (
-                  <span className="text-slate-500">
+                  <span className={`chip ${OUTCOME_STYLE[p.outcome]}`}>
                     {OUTCOME_LABEL[p.outcome]}
                   </span>
                 )}
                 {p.path && (
                   <a className={LINK} href={obsidianUrl(p.path)}>
                     Apri in Obsidian ↗
+                    <IconExternal className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
                 )}
               </div>
-              {p.error && <p className="text-xs text-rose-700">{p.error}</p>}
+              {p.error && <p className="text-xs text-bad">{p.error}</p>}
             </li>
           ))}
         </ul>
@@ -180,7 +193,7 @@ export function WikiSummary({
               type="button"
               disabled={busy}
               onClick={() => void act(api.revertWiki)}
-              className="px-3 py-1 text-sm rounded-md border border-slate-300 hover:bg-slate-50 disabled:opacity-50"
+              className="btn"
             >
               Annulla aggiornamento
             </button>
@@ -190,7 +203,7 @@ export function WikiSummary({
               type="button"
               disabled={busy}
               onClick={() => void act(api.retryWiki)}
-              className="px-3 py-1 text-sm rounded-md border border-slate-300 hover:bg-slate-50 disabled:opacity-50"
+              className="btn"
             >
               Riprova
             </button>

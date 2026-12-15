@@ -27,15 +27,15 @@ export function Transcript({ text }: Props) {
     <div className="relative h-full">
       <div
         ref={ref}
-        className="h-full overflow-y-auto rounded-lg bg-white border border-slate-200 p-4 text-sm leading-relaxed whitespace-pre-wrap"
+        className="h-full overflow-y-auto rounded-lg border border-ink-600 bg-ink-900 p-4 font-mono text-[13px] leading-relaxed whitespace-pre-wrap text-ink-100"
       >
         {text || (
-          <span className="text-slate-400">In attesa della trascrizione…</span>
+          <span className="text-ink-300">In attesa della trascrizione…</span>
         )}
       </div>
       <div
         className={`absolute top-2 right-2 w-2 h-2 rounded-full transition-opacity ${
-          pulse ? "bg-emerald-500 opacity-100" : "bg-emerald-500 opacity-0"
+          pulse ? "bg-ok opacity-100" : "bg-ok opacity-0"
         }`}
       />
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { DevLogEntry } from "../lib/types";
 
 interface Props {
@@ -6,18 +6,18 @@ interface Props {
 }
 
 const sourceColor: Record<string, string> = {
-  classifier: "text-indigo-400",
-  corrector: "text-violet",
-  extractor: "text-amber-400",
-  audio: "text-sky-400",
-  vad: "text-emerald-400",
+  classifier: "text-violet-300",
+  corrector: "text-cyan",
+  extractor: "text-warn",
+  audio: "text-ink-300",
+  vad: "text-ok",
 };
 
 const levelColor: Record<string, string> = {
-  debug: "text-slate-400",
-  info: "text-slate-700",
-  warn: "text-amber-600",
-  error: "text-rose-600",
+  debug: "text-ink-300",
+  info: "text-ink-100",
+  warn: "text-warn",
+  error: "text-bad",
 };
 
 function fmtTime(ts: number): string {
@@ -27,52 +27,36 @@ function fmtTime(ts: number): string {
 }
 
 export function DevLog({ entries }: Props) {
-  const [open, setOpen] = useState(true);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) return;
     bodyRef.current?.scrollTo({
       top: bodyRef.current.scrollHeight,
       behavior: "smooth",
     });
-  }, [entries, open]);
+  }, [entries]);
 
   return (
-    <aside className="border-t border-slate-200 bg-slate-900 text-slate-100">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between px-4 py-2 text-xs uppercase tracking-wider text-slate-400 hover:text-slate-200"
-      >
-        <span>Dev log · {entries.length}</span>
-        <span>{open ? "nascondi" : "mostra"}</span>
-      </button>
-      {open && (
-        <div
-          ref={bodyRef}
-          className="h-40 overflow-y-auto font-mono text-xs px-4 pb-2 space-y-0.5"
-        >
-          {entries.length === 0 && (
-            <div className="text-slate-500">(nessun evento)</div>
-          )}
-          {entries.map((e, i) => (
-            <div key={i} className="flex gap-2">
-              <span className="text-slate-500 tabular-nums">
-                {fmtTime(e.ts)}
-              </span>
-              <span
-                className={`${sourceColor[e.source] ?? "text-slate-300"} w-20 shrink-0`}
-              >
-                [{e.source}]
-              </span>
-              <span className={levelColor[e.level] ?? "text-slate-100"}>
-                {e.message}
-              </span>
-            </div>
-          ))}
-        </div>
+    <div
+      ref={bodyRef}
+      className="h-full space-y-0.5 overflow-y-auto rounded-lg border border-ink-600 bg-ink-900 p-3 font-mono text-xs"
+    >
+      {entries.length === 0 && (
+        <div className="text-ink-300">(nessun evento)</div>
       )}
-    </aside>
+      {entries.map((e, i) => (
+        <div key={i} className="flex gap-2">
+          <span className="tabular-nums text-ink-300">{fmtTime(e.ts)}</span>
+          <span
+            className={`${sourceColor[e.source] ?? "text-ink-300"} w-20 shrink-0`}
+          >
+            [{e.source}]
+          </span>
+          <span className={levelColor[e.level] ?? "text-ink-100"}>
+            {e.message}
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }

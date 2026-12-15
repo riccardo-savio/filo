@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { dropTarget } from "../lib/notesOrder";
+import { useReducedMotion } from "../lib/motion";
 import { track } from "../lib/pendingSaves";
+import { IconClose } from "./icons";
 import type { NoteBlock, NoteSection } from "../lib/types";
 
 interface Props {
@@ -34,6 +36,10 @@ interface Recovered {
 }
 
 const FRESH_MS = 4000;
+
+// Inline inputs blend into the line: transparent, violet focus ring.
+const INPUT =
+  "focus-ring rounded-md bg-transparent px-2 py-1 text-sm text-ink-100 placeholder:text-ink-400 focus-visible:ring-offset-0";
 
 export function Notes({ sessionId, sections, readOnly, onError }: Props) {
   // Tracked save; resolves to false (after reporting) when it failed.
@@ -142,13 +148,17 @@ export function Notes({ sessionId, sections, readOnly, onError }: Props) {
 
   if (readOnly) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-5">
         {sections.map((s) => (
           <section key={s.id}>
-            <h3 className="font-semibold">{s.title}</h3>
-            <ul className="mt-1 flex flex-col gap-1 text-sm">
+            <h3 className="font-display text-[15px] font-semibold text-white">
+              {s.title}
+            </h3>
+            <ul className="mt-1 flex flex-col gap-1 text-sm text-ink-100">
               {s.blocks.map((b) => (
-                <li key={b.id}>{b.text}</li>
+                <li key={b.id} className="px-2 py-1">
+                  {b.text}
+                </li>
               ))}
             </ul>
           </section>
@@ -158,7 +168,7 @@ export function Notes({ sessionId, sections, readOnly, onError }: Props) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       {sections.map((s) => (
         <SectionView
           key={s.id}
@@ -185,7 +195,7 @@ export function Notes({ sessionId, sections, readOnly, onError }: Props) {
           autoFocus
           aria-label="Nuova sezione"
           placeholder="Titolo sezione"
-          className="rounded border border-slate-300 px-2 py-1 text-sm"
+          className={`${INPUT} border border-ink-600 bg-ink-900`}
           onBlur={(e) => {
             const title = e.currentTarget.value.trim();
             setAddingSection(false);
@@ -198,7 +208,7 @@ export function Notes({ sessionId, sections, readOnly, onError }: Props) {
       ) : (
         <button
           type="button"
-          className="self-start text-sm text-slate-500 hover:text-slate-800"
+          className="btn-ghost focus-ring self-start rounded-lg px-2 py-1 text-sm"
           onClick={() => setAddingSection(true)}
         >
           + sezione
@@ -280,7 +290,7 @@ function SectionView({
     >
       <input
         aria-label="Titolo sezione"
-        className="w-full bg-transparent font-semibold"
+        className="focus-ring w-full rounded-md bg-transparent px-2 py-1 font-display text-[15px] font-semibold text-white focus-visible:ring-offset-0"
         value={title ?? section.title}
         onChange={(e) =>
           setTitleDraft({ base: section.title, value: e.target.value })
@@ -290,7 +300,7 @@ function SectionView({
           if (e.key === "Enter") e.currentTarget.blur();
         }}
       />
-      <ul className="mt-1 flex flex-col gap-1">
+      <ul className="mt-1 flex flex-col gap-0.5">
         {section.blocks.map((b) => (
           <BlockRow
             key={b.id}
@@ -307,10 +317,10 @@ function SectionView({
         ))}
         {recovered.map((r) => (
           <li key={r.key} className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 px-2 py-1 text-sm">{r.text}</span>
-            {r.failed && (
-              <span className="text-xs text-red-600">non salvato</span>
-            )}
+            <span className="min-w-0 flex-1 px-2 py-1 text-sm text-ink-100">
+              {r.text}
+            </span>
+            {r.failed && <span className="text-xs text-warn">non salvato</span>}
           </li>
         ))}
         {adding && (
@@ -318,7 +328,7 @@ function SectionView({
             <input
               autoFocus
               aria-label="Nuova riga"
-              className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
+              className={`${INPUT} w-full border border-ink-600 bg-ink-900`}
               onBlur={(e) => addOnBlur(e.currentTarget.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
@@ -329,7 +339,7 @@ function SectionView({
       </ul>
       <button
         type="button"
-        className="mt-1 text-sm text-slate-500 hover:text-slate-800"
+        className="btn-ghost focus-ring mt-1 rounded-lg px-2 py-1 text-sm"
         onClick={() => setAdding(true)}
       >
         + aggiungi riga
@@ -367,6 +377,7 @@ function BlockRow({
   // Mirrors `unsaved` for the effect below, which runs on server text only.
   const unsavedRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const reduced = useReducedMotion();
 
   function setUnsaved(value: boolean) {
     unsavedRef.current = value;
@@ -428,12 +439,18 @@ function BlockRow({
         e.stopPropagation();
         onDrop(e);
       }}
-      className="flex items-center gap-2"
+      className={`group flex items-center gap-2 rounded-md px-1 transition-colors hover:bg-ink-700 ${
+        block.author === "user"
+          ? "bg-cyan/[0.08]"
+          : isFresh
+            ? "bg-violet/10"
+            : ""
+      }`}
     >
       <input
         ref={inputRef}
         aria-label="Riga"
-        className="min-w-0 flex-1 rounded border border-transparent px-2 py-1 text-sm hover:border-slate-200 focus:border-slate-400"
+        className={`${INPUT} min-w-0 flex-1`}
         value={draft ?? block.text}
         onFocus={() => {
           focused.current = true;
@@ -450,29 +467,36 @@ function BlockRow({
         }}
       />
       {block.author === "user" && (
-        <span className="text-xs text-cyan">tua</span>
+        <span className="chip border-cyan/30 bg-cyan/10 text-cyan">tua</span>
       )}
-      {unsaved && <span className="text-xs text-red-600">non salvato</span>}
-      {block.author === "llm" && (
-        <span
-          aria-hidden={!isFresh}
-          className={`text-xs text-violet transition-opacity duration-1000 ${
-            isFresh ? "opacity-100" : "opacity-0"
-          }`}
-        >
-          nuovo
-        </span>
-      )}
+      {unsaved && <span className="text-xs text-warn">non salvato</span>}
+      {block.author === "llm" &&
+        (reduced ? (
+          isFresh && (
+            <span className="chip border-violet/40 bg-violet/15 text-violet-300">
+              nuovo
+            </span>
+          )
+        ) : (
+          <span
+            aria-hidden={!isFresh}
+            className={`chip border-violet/40 bg-violet/15 text-violet-300 transition-opacity duration-[4000ms] ${
+              isFresh ? "opacity-100" : "opacity-0"
+            }`}
+          >
+            nuovo
+          </span>
+        ))}
       <button
         type="button"
         aria-label="Elimina riga"
-        className="text-slate-400 hover:text-red-600"
+        className="focus-ring rounded p-1 text-ink-300 hover:text-bad"
         onClick={() => {
           reportDraft(null);
           void save(api.deleteBlock(block.id));
         }}
       >
-        ×
+        <IconClose className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
     </li>
   );

@@ -7,8 +7,8 @@ const confidenceLabel: Record<SuggestionConfidence, string> = {
 };
 
 const confidenceStyle: Record<SuggestionConfidence, string> = {
-  high: "bg-emerald-100 text-emerald-800",
-  medium: "bg-amber-100 text-amber-800",
+  high: "border-ok/40 bg-ok/10 text-ok",
+  medium: "border-warn/40 bg-warn/10 text-warn",
 };
 
 interface Props {
@@ -20,7 +20,7 @@ interface Props {
 export function Suggestions({ suggestions, onAccept, onReject }: Props) {
   if (suggestions.length === 0) {
     return (
-      <div className="flex-1 flex items-center justify-center text-sm text-slate-400 italic">
+      <div className="flex-1 flex items-center justify-center text-sm italic text-ink-300">
         <p className="max-w-xs text-center">
           In attesa di nuovi suggerimenti dalla conversazione…
         </p>
@@ -64,30 +64,30 @@ function SuggestionCard({
 
   return (
     <li
-      className={`rounded-lg border-2 border-amber-300 bg-amber-50 p-3 shadow-sm ${
+      className={`rounded-lg border border-dashed border-violet/60 bg-violet/5 p-3 ${
         busy ? "opacity-60" : ""
       }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2 flex-wrap">
-            <span className="text-amber-600 text-sm">✦</span>
-            <span className="font-medium">{suggestion.title}</span>
+            <span className="text-sm text-violet-300">✦</span>
+            <span className="font-medium text-white">{suggestion.title}</span>
             {suggestion.confidence && (
               <span
-                className={`text-[10px] uppercase tracking-wide rounded px-1.5 py-0.5 ${confidenceStyle[suggestion.confidence]}`}
+                className={`rounded-full border px-1.5 py-0.5 text-[10px] uppercase tracking-wide ${confidenceStyle[suggestion.confidence]}`}
               >
                 conf {confidenceLabel[suggestion.confidence]}
               </span>
             )}
           </div>
           {suggestion.description && (
-            <p className="text-sm text-slate-700 mt-0.5">
+            <p className="mt-0.5 text-sm text-ink-100">
               {suggestion.description}
             </p>
           )}
           {suggestion.rationale && (
-            <p className="text-xs text-slate-600 italic mt-1">
+            <p className="mt-1 text-xs italic text-ink-300">
               {suggestion.rationale}
             </p>
           )}
@@ -95,13 +95,13 @@ function SuggestionCard({
             <>
               <button
                 type="button"
-                className="text-xs text-amber-700 underline mt-1"
+                className="focus-ring mt-1 rounded text-xs text-violet-300 underline"
                 onClick={() => setShowEvidence((v) => !v)}
               >
                 {showEvidence ? "nascondi evidenza" : "mostra evidenza"}
               </button>
               {showEvidence && (
-                <blockquote className="text-sm italic text-slate-700 border-l-2 border-amber-400 pl-2 mt-1">
+                <blockquote className="mt-1 border-l-2 border-violet pl-2 text-sm italic text-ink-100">
                   "{suggestion.evidence}"
                 </blockquote>
               )}
@@ -112,7 +112,7 @@ function SuggestionCard({
           <button
             type="button"
             disabled={busy}
-            className="px-2 py-1 text-xs rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+            className="btn-primary px-2 py-1 text-xs"
             onClick={() => run(() => onAccept(suggestion.id))}
           >
             Aggiungi
@@ -120,7 +120,7 @@ function SuggestionCard({
           <button
             type="button"
             disabled={busy}
-            className="px-2 py-1 text-xs rounded bg-slate-200 text-slate-800 hover:bg-slate-300 disabled:opacity-50"
+            className="btn-ghost px-2 py-1 text-xs"
             onClick={() => run(() => onReject(suggestion.id))}
           >
             Ignora

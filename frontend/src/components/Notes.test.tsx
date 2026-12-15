@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -28,8 +34,21 @@ const sections = (
   },
 ];
 
+function stubReducedMotion(reduced: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn().mockReturnValue({
+      matches: reduced,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  );
+}
+
 afterEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("Notes", () => {
@@ -324,5 +343,46 @@ describe("Notes drafts", () => {
 
     expect(api.deleteBlock).toHaveBeenCalledWith("b1");
     expect(api.addBlock).not.toHaveBeenCalled();
+  });
+
+  function withNewLlmLine() {
+    const first = sections();
+    const next: NoteSection[] = [
+      {
+        ...first[0],
+        blocks: [
+          ...first[0].blocks,
+          { id: "b2", text: "Nuova", author: "llm", order: 1 },
+        ],
+      },
+    ];
+    return { first, next };
+  }
+
+  it("fades the nuovo chip when motion is allowed", () => {
+    stubReducedMotion(false);
+    const { first, next } = withNewLlmLine();
+    const { rerender } = render(
+      <Notes sessionId="x" sections={first} readOnly={false} />,
+    );
+    rerender(<Notes sessionId="x" sections={next} readOnly={false} />);
+    const chips = screen.getAllByText("nuovo");
+    expect(chips[chips.length - 1].className).toContain("transition-opacity");
+  });
+
+  it("shows the nuovo chip statically, then removes it, with reduced motion", () => {
+    stubReducedMotion(true);
+    vi.useFakeTimers();
+    const { first, next } = withNewLlmLine();
+    const { rerender } = render(
+      <Notes sessionId="x" sections={first} readOnly={false} />,
+    );
+    rerender(<Notes sessionId="x" sections={next} readOnly={false} />);
+    const chip = screen.getByText("nuovo");
+    expect(chip.className).not.toContain("transition-opacity");
+    act(() => {
+      vi.advanceTimersByTime(4100);
+    });
+    expect(screen.queryByText("nuovo")).toBeNull();
   });
 });

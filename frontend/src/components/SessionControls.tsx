@@ -58,7 +58,7 @@ export function SessionControls({
       </h1>
       <div className="flex items-center gap-3">
         <Waveform active={recording} getLevel={getLevel} />
-        <span className="min-w-14 font-mono text-sm tabular-nums text-ink-300">
+        <span className="w-28 text-right font-mono text-sm tabular-nums text-ink-300">
           {recording ? fmtElapsed(elapsed) : "non registrando"}
         </span>
         <label className="flex items-center gap-2 text-sm">
