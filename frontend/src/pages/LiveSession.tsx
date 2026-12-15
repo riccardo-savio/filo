@@ -1,11 +1,4 @@
-import {
-  type KeyboardEvent,
-  useCallback,
-  useEffect,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { AddItemForm } from "../components/AddItemForm";
 import { Notes } from "../components/Notes";
 import { Checklist } from "../components/Checklist";
@@ -46,6 +39,11 @@ interface Props {
 /** Close code: the session ended (via /end elsewhere, or already ended). */
 const CODE_SESSION_ENDED = 4005;
 
+/** Focus the rail control (icon or "Aggiungi checklist") of a panel. */
+function focusRailEntry(rail: HTMLElement | null, id: PanelId) {
+  rail?.querySelector<HTMLElement>(`[data-panel-id="${id}"]`)?.focus();
+}
+
 export function LiveSession({ session, onExit }: Props) {
   const [live, dispatch] = useReducer(
     liveSessionReducer,
@@ -64,6 +62,8 @@ export function LiveSession({ session, onExit }: Props) {
   const [activePanel, setActivePanel] = useState<PanelId | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
+  const notesRef = useRef<HTMLElement>(null);
+  const prevOpenPanel = useRef<PanelId | null>(null);
   // <Notes> flags blocks added after its first render as "nuovo": mount it
   // only once the server's full snapshot arrived so a reload or resume does
   // not flag every existing block.
@@ -252,7 +252,29 @@ export function LiveSession({ session, onExit }: Props) {
   const openLabel = panels.find((p) => p.id === openPanel)?.label;
 
   useEffect(() => {
-    if (openPanel !== null) panelRef.current?.focus();
+    const prev = prevOpenPanel.current;
+    prevOpenPanel.current = openPanel;
+    if (openPanel !== null) {
+      panelRef.current?.focus();
+      return;
+    }
+    // Closed by itself (its entry disappeared, e.g. the session ended):
+    // don't strand keyboard focus on <body>.
+    if (prev !== null && document.activeElement === document.body)
+      notesRef.current?.focus();
+  }, [openPanel]);
+
+  // Escape closes the open panel wherever the focus is, unless the focused
+  // control already used the key.
+  useEffect(() => {
+    if (openPanel === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      setActivePanel(null);
+      focusRailEntry(railRef.current, openPanel);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [openPanel]);
 
   function togglePanel(id: PanelId) {
@@ -260,18 +282,8 @@ export function LiveSession({ session, onExit }: Props) {
   }
 
   function closePanel() {
-    const id = openPanel;
     setActivePanel(null);
-    if (id === null) return;
-    railRef.current
-      ?.querySelector<HTMLElement>(`[data-panel-id="${id}"]`)
-      ?.focus();
-  }
-
-  function handlePanelKeyDown(e: KeyboardEvent) {
-    if (e.key !== "Escape" || openPanel === null) return;
-    e.stopPropagation();
-    closePanel();
+    if (openPanel !== null) focusRailEntry(railRef.current, openPanel);
   }
 
   return (
@@ -313,7 +325,12 @@ export function LiveSession({ session, onExit }: Props) {
         <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
           <div className="mx-auto w-full max-w-[860px] space-y-4">
             {ended && <WikiSummary sessionId={session.id} onError={setError} />}
-            <section className="panel px-6 py-5 shadow-[0_0_0_1px_rgb(124_92_255/0.2),0_0_40px_rgb(124_92_255/0.1)] md:px-10">
+            <section
+              ref={notesRef}
+              tabIndex={-1}
+              aria-label="Appunti"
+              className="panel px-6 py-5 outline-none shadow-[0_0_0_1px_rgb(124_92_255/0.2),0_0_40px_rgb(124_92_255/0.1)] md:px-10"
+            >
               <h2 className="label mb-3">Appunti</h2>
               {notesLoaded ? (
                 <Notes
@@ -334,7 +351,6 @@ export function LiveSession({ session, onExit }: Props) {
             ref={panelRef}
             tabIndex={-1}
             aria-label={openLabel}
-            onKeyDown={handlePanelKeyDown}
             className="panel slide-in-right absolute bottom-3 right-[52px] top-3 z-10 flex w-[380px] max-w-[calc(100%-64px)] flex-col shadow-2xl shadow-black/50 outline-none focus-visible:border-violet/60"
           >
             <header className="flex items-center justify-between gap-2 border-b border-ink-600 px-4 py-2.5">
@@ -385,7 +401,7 @@ export function LiveSession({ session, onExit }: Props) {
           </section>
         )}
 
-        <div ref={railRef} onKeyDown={handlePanelKeyDown} className="flex">
+        <div ref={railRef} className="flex">
           <SideRail
             panels={panels}
             activeId={openPanel}

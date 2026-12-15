@@ -236,6 +236,41 @@ describe("LiveSession", () => {
     ).toBeNull();
   });
 
+  it("closes the open panel with Escape pressed anywhere, e.g. in a note", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    act(() => socket.emit({ type: "notes_set", sections }));
+    const note = await screen.findByDisplayValue("una nota");
+    const railButton = screen.getByRole("button", { name: /^dev log/i });
+    await userEvent.click(railButton);
+    expect(screen.getByRole("region", { name: "Dev log" })).toBeTruthy();
+
+    act(() => note.focus());
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByRole("region", { name: "Dev log" })).toBeNull();
+    expect(document.activeElement).toBe(railButton);
+  });
+
+  it("moves focus to the notes when the open panel disappears with the session ending", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    await userEvent.click(
+      screen.getByRole("button", { name: /^suggerimenti/i }),
+    );
+    expect(
+      screen
+        .getByRole("region", { name: "Suggerimenti" })
+        .contains(document.activeElement),
+    ).toBe(true);
+
+    act(() => socket.close(4005));
+
+    expect(await screen.findByText("Sessione terminata")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Suggerimenti" })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("region", { name: "Appunti" }),
+    );
+  });
+
   it("offers Aggiungi checklist instead of the checklist icon when there are no items", async () => {
     render(<LiveSession session={session} onExit={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /^checklist/i })).toBeNull();

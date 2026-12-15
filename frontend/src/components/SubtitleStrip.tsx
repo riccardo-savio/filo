@@ -22,7 +22,7 @@ export function SubtitleStrip({ text }: Props) {
           (with the ellipsis on the left), the newest stay in view. */}
       <p
         dir="rtl"
-        className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap"
+        className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-left"
       >
         <span dir="ltr">
           {last ? (
