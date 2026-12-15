@@ -450,13 +450,13 @@ function BlockRow({
         }}
       />
       {block.author === "user" && (
-        <span className="text-xs text-cyan-600">tua</span>
+        <span className="text-xs text-cyan">tua</span>
       )}
       {unsaved && <span className="text-xs text-red-600">non salvato</span>}
       {block.author === "llm" && (
         <span
           aria-hidden={!isFresh}
-          className={`text-xs text-violet-600 transition-opacity duration-1000 ${
+          className={`text-xs text-violet transition-opacity duration-1000 ${
             isFresh ? "opacity-100" : "opacity-0"
           }`}
         >

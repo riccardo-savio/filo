@@ -1,8 +1,18 @@
+import colors from "tailwindcss/colors";
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   darkMode: "class",
   theme: {
+    // Replace (not extend) the default violet/cyan scales so off-palette shades cannot be used.
+    colors: {
+      ...Object.fromEntries(
+        Object.entries(colors).filter(([k]) => k !== "violet" && k !== "cyan"),
+      ),
+      violet: { DEFAULT: "#7c5cff", 600: "#6d4aff", 700: "#5f3ef5" },
+      cyan: { DEFAULT: "#22d3ee" },
+    },
     extend: {
       colors: {
         ink: {
@@ -14,8 +24,6 @@ export default {
           300: "#8b93a7",
           100: "#d8dce8",
         },
-        violet: { DEFAULT: "#7c5cff" },
-        cyan: { DEFAULT: "#22d3ee" },
         ok: "#4ade80",
         warn: "#fbbf24",
         bad: "#f87171",

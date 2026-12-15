@@ -7,7 +7,7 @@ interface Props {
 
 const sourceColor: Record<string, string> = {
   classifier: "text-indigo-400",
-  corrector: "text-violet-400",
+  corrector: "text-violet",
   extractor: "text-amber-400",
   audio: "text-sky-400",
   vad: "text-emerald-400",
