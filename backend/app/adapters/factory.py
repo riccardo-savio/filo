@@ -5,7 +5,7 @@ from app.adapters.mock_llm import MockLLMAdapter
 from app.core.config import settings
 
 
-def make_llm_adapter() -> LLMAdapter:
+def make_llm_adapter(timeout: float | None = None) -> LLMAdapter:
     if settings.llm_provider == "mock":
         return MockLLMAdapter()
-    return OpenAIChatAdapter()
+    return OpenAIChatAdapter(timeout=timeout)

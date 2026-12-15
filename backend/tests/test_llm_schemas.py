@@ -5,11 +5,14 @@ from app.schemas.llm import (
     AddSectionOp,
     DeleteBlockOp,
     ExtractorDrops,
+    PlannedPage,
     TouchedItem,
     parse_classifier,
     parse_corrector,
     parse_extractor,
     parse_notes,
+    parse_wiki_page,
+    parse_wiki_plan,
 )
 
 # --------------------------------------------------------------------- classifier
@@ -176,3 +179,40 @@ def test_notes_non_list_ops_is_none() -> None:
 
 def test_notes_missing_response_is_none() -> None:
     assert parse_notes(None) is None
+
+
+# --------------------------------------------------------------------- wiki
+
+
+def test_wiki_plan_keeps_valid_entries_and_drops_bad_ones() -> None:
+    pages = parse_wiki_plan(
+        {
+            "pages": [
+                {"name": " Acme ", "action": "update", "reason": "Nuova data"},
+                {"name": "Beta", "action": "create"},
+                {"name": "Gamma", "action": "delete"},
+                {"name": "  ", "action": "create"},
+                {"action": "create"},
+                "junk",
+            ]
+        }
+    )
+
+    assert pages == [
+        PlannedPage(name="Acme", action="update", reason="Nuova data"),
+        PlannedPage(name="Beta", action="create", reason=""),
+    ]
+
+
+def test_wiki_plan_non_list_pages_or_missing_response_is_none() -> None:
+    assert parse_wiki_plan({"pages": "nope"}) is None
+    assert parse_wiki_plan({}) is None
+    assert parse_wiki_plan(None) is None
+
+
+def test_wiki_page_returns_content_or_none() -> None:
+    assert parse_wiki_page({"content": "# Acme\n"}) == "# Acme\n"
+    assert parse_wiki_page({"content": "  \n"}) is None
+    assert parse_wiki_page({"content": 3}) is None
+    assert parse_wiki_page({}) is None
+    assert parse_wiki_page(None) is None

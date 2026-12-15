@@ -1,5 +1,6 @@
 """Deterministic mock LLM: lets the app run end to end without any model."""
 
+from datetime import date
 from typing import Any
 
 import pytest
@@ -9,11 +10,18 @@ from app.adapters.llm import OpenAIChatAdapter
 from app.adapters.mock_llm import MockLLMAdapter
 from app.core.config import settings
 from app.models.note import Author
-from app.prompts import corrector, extractor, notes
+from app.prompts import corrector, extractor, notes, wiki_page, wiki_plan
 from app.prompts.classifier import OpenItemForPrompt, build_messages
 from app.prompts.notes import make_aliases
-from app.schemas.llm import AddBlockOp, parse_classifier, parse_notes
+from app.schemas.llm import (
+    AddBlockOp,
+    parse_classifier,
+    parse_notes,
+    parse_wiki_page,
+    parse_wiki_plan,
+)
 from app.services.note_rules import BlockState, NotesState, SectionState
+from app.services.wiki_files import split_frontmatter
 
 
 async def _classify(
@@ -216,3 +224,79 @@ async def test_notes_mock_adds_new_sentences_once() -> None:
         notes.build_messages(state2, make_aliases(state2), transcript)
     )
     assert again == {"ops": []}
+
+
+# ------------------------------------------------------------------------- wiki
+
+_LINK = "[[riunioni/2026-03-04-sync-acme]]"
+
+
+def _plan_messages(index: str) -> list[dict[str, str]]:
+    return wiki_plan.build_messages(
+        "regole", index, "Sync Acme", date(2026, 3, 4), "- Go-live a maggio", "testo"
+    )
+
+
+def _page_messages(current: str | None) -> list[dict[str, str]]:
+    return wiki_page.build_messages(
+        "regole",
+        "Sync Acme",
+        "Riunione",
+        _LINK,
+        ["Acme"],
+        current,
+        "- Go-live a maggio\nnota senza elenco\n- Referente Rossi",
+        "testo",
+    )
+
+
+async def test_wiki_plan_creates_then_updates_once_indexed() -> None:
+    mock = MockLLMAdapter()
+
+    first = await mock.chat_json(_plan_messages("(empty)"))
+    second = await mock.chat_json(_plan_messages("- [[sync acme]] — Appunti"))
+
+    assert first == {
+        "pages": [{"name": "Sync Acme", "action": "create", "reason": "Riunione"}]
+    }
+    assert second is not None and second["pages"][0]["action"] == "update"
+    assert [p.name for p in parse_wiki_plan(first) or []] == ["Sync Acme"]
+
+
+async def test_wiki_page_keeps_existing_content_and_is_idempotent() -> None:
+    mock = MockLLMAdapter()
+    current = "---\ntipo: cliente\n---\n\n# Acme\n\nTesto scritto a mano.\n"
+
+    first = await mock.chat_json(_page_messages(current))
+    content = parse_wiki_page(first)
+    assert content is not None
+    meta, body = split_frontmatter(content)
+    assert meta == {"tipo": "tema", "sintesi": f"Appunti da {_LINK}"}
+    assert "Testo scritto a mano." in body
+    assert f"## 2026-03-04\n- Go-live a maggio ({_LINK})" in body
+    assert f"- Referente Rossi ({_LINK})" in body
+    assert "nota senza elenco" not in body
+
+    second = await mock.chat_json(_page_messages(content))
+    again = parse_wiki_page(second)
+    assert again is not None
+    assert split_frontmatter(again)[1] == body
+
+
+async def test_wiki_page_for_a_new_page() -> None:
+    resp = await MockLLMAdapter().chat_json(_page_messages(None))
+
+    content = parse_wiki_page(resp)
+    assert content is not None
+    assert split_frontmatter(content)[1].startswith("## 2026-03-04\n")
+
+
+def test_factory_passes_timeout_to_the_openai_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+
+    adapter = make_llm_adapter(timeout=5)
+
+    assert isinstance(adapter, OpenAIChatAdapter)
+    assert adapter._client.timeout.read == 5

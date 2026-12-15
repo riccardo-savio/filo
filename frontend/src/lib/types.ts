@@ -79,3 +79,29 @@ export type WSEvent =
 // instead of the backend transcription service.
 // "demo": a scripted transcript (no microphone), see lib/demoScript.ts.
 export type AudioSource = "microphone" | "tab" | "chrome" | "demo";
+
+export type WikiRunStatus =
+  "pending" | "running" | "done" | "failed" | "reverted";
+
+export type WikiPageOutcome =
+  "created" | "updated" | "review" | "conflict" | "failed" | "skipped";
+
+export interface WikiPage {
+  name: string;
+  action: "create" | "update";
+  outcome: WikiPageOutcome;
+  /** Absolute path on disk. */
+  path: string | null;
+  removed: string[];
+  error: string | null;
+}
+
+export interface WikiRun {
+  status: WikiRunStatus;
+  error: string | null;
+  meeting_path: string | null;
+  transcript_path: string | null;
+  pages: WikiPage[];
+  can_retry: boolean;
+  can_revert: boolean;
+}

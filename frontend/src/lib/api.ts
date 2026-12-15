@@ -5,6 +5,7 @@ import type {
   NoteSection,
   Session,
   Template,
+  WikiRun,
 } from "./types";
 
 const BASE =
@@ -13,6 +14,28 @@ const BASE =
     "",
   ) ?? "";
 
+/** Non-2xx response; `message` keeps the "<status> <statusText>: <body>" form. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: string,
+    statusText: string,
+  ) {
+    super(`${status} ${statusText}: ${body}`);
+  }
+
+  /** The backend's `{"detail": "..."}` text, falling back to the raw body. */
+  get detail(): string {
+    try {
+      const d = (JSON.parse(this.body) as { detail?: unknown }).detail;
+      if (typeof d === "string") return d;
+    } catch {
+      // not JSON
+    }
+    return this.body || this.message;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     headers: { "Content-Type": "application/json" },
@@ -20,7 +43,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`${res.status} ${res.statusText}: ${text}`);
+    throw new ApiError(res.status, text, res.statusText);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -97,6 +120,24 @@ export const api = {
     }),
   deleteBlock: (blockId: string) =>
     request<void>(`/api/notes/blocks/${blockId}`, { method: "DELETE" }),
+
+  /** `null` when no wiki run exists (yet) for the session (404). */
+  getWiki: async (sessionId: string): Promise<WikiRun | null> => {
+    try {
+      return await request<WikiRun>(`/api/sessions/${sessionId}/wiki`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
+  },
+  retryWiki: (sessionId: string) =>
+    request<WikiRun>(`/api/sessions/${sessionId}/wiki/retry`, {
+      method: "POST",
+    }),
+  revertWiki: (sessionId: string) =>
+    request<WikiRun>(`/api/sessions/${sessionId}/wiki/revert`, {
+      method: "POST",
+    }),
 };
 
 export function wsUrl(sessionId: string): string {
