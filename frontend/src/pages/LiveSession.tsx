@@ -293,6 +293,9 @@ export function LiveSession({ session, onExit }: Props) {
         startedAt={startedAt}
         source={source}
         recording={recording}
+        getLevel={
+          source === "chrome" || source === "demo" ? undefined : audio.getLevel
+        }
         ended={ended}
         ending={ending}
         offline={wsState !== "open"}

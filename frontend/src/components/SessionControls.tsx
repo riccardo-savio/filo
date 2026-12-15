@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import type { AudioSource } from "../lib/types";
+import { Waveform } from "./Waveform";
 
 interface Props {
   title: string;
   startedAt: Date | null;
   source: AudioSource;
   recording: boolean;
+  /** Input level 0..1 for the waveform; omit for sources without an analyser. */
+  getLevel?: () => number;
   ended?: boolean;
   ending?: boolean;
   /** Socket not open (connecting or lost): capture cannot start. */
@@ -30,6 +33,7 @@ export function SessionControls({
   startedAt,
   source,
   recording,
+  getLevel,
   ended = false,
   ending = false,
   offline = false,
@@ -48,21 +52,22 @@ export function SessionControls({
   const elapsed = startedAt ? Math.max(0, now - startedAt.getTime()) : 0;
 
   return (
-    <header className="flex items-center justify-between gap-4 p-4 border-b border-slate-200 bg-white">
-      <div className="min-w-0">
-        <h1 className="text-lg font-semibold truncate">{title}</h1>
-        <p className="text-xs text-slate-500 tabular-nums">
-          {recording ? fmtElapsed(elapsed) : "non registrando"}
-        </p>
-      </div>
+    <header className="flex shrink-0 items-center justify-between gap-4 border-b border-ink-600 bg-ink-800 px-4 py-3">
+      <h1 className="min-w-0 truncate font-display text-lg font-semibold text-white">
+        {title}
+      </h1>
       <div className="flex items-center gap-3">
-        <label className="text-sm flex items-center gap-2">
-          <span className="text-slate-600">Sorgente</span>
+        <Waveform active={recording} getLevel={getLevel} />
+        <span className="min-w-14 font-mono text-sm tabular-nums text-ink-300">
+          {recording ? fmtElapsed(elapsed) : "non registrando"}
+        </span>
+        <label className="flex items-center gap-2 text-sm">
+          <span className="text-ink-300">Sorgente</span>
           <select
             disabled={recording}
             value={source}
             onChange={(e) => onSourceChange(e.target.value as AudioSource)}
-            className="rounded border border-slate-300 px-2 py-1 text-sm"
+            className="focus-ring rounded-lg border border-ink-600 bg-ink-700 px-2 py-1 text-sm text-ink-100 disabled:opacity-50"
             title="La condivisione audio da schermo funziona solo per singole schede di Chrome/Edge."
           >
             <option value="microphone">Microfono</option>
@@ -74,31 +79,25 @@ export function SessionControls({
           </select>
         </label>
         {ended ? (
-          <span className="text-sm text-slate-500">Sessione terminata</span>
+          <span className="text-sm text-ink-300">Sessione terminata</span>
         ) : ending ? (
-          <span className="text-sm text-slate-500">Terminazione in corso…</span>
+          <span className="text-sm text-ink-300">Terminazione in corso…</span>
         ) : (
           <>
             {recording ? (
-              <button
-                onClick={onStop}
-                className="px-4 py-2 text-sm font-medium rounded bg-slate-200 text-slate-800 hover:bg-slate-300"
-              >
+              <button onClick={onStop} className="btn-ghost">
                 Interrompi
               </button>
             ) : (
               <button
                 onClick={onStart}
                 disabled={offline}
-                className="px-4 py-2 text-sm font-medium rounded bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50"
+                className="btn-primary"
               >
                 Avvia
               </button>
             )}
-            <button
-              onClick={onEnd}
-              className="px-4 py-2 text-sm font-medium rounded bg-rose-600 text-white hover:bg-rose-700"
-            >
+            <button onClick={onEnd} className="btn-danger">
               Termina riunione
             </button>
           </>
