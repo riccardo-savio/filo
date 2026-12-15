@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { TemplatePicker } from "../components/TemplatePicker";
-import type { ChecklistItemIn, Session, Template } from "../lib/types";
+import { MeetingList } from "../components/MeetingList";
+import type {
+  ChecklistItemIn,
+  Session,
+  Template,
+  WikiRunSummary,
+} from "../lib/types";
 
 interface Props {
   onSessionCreated: (s: Session) => void;
@@ -12,13 +18,15 @@ export function PreSession({ onSessionCreated }: Props) {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(
     null,
   );
-  const [title, setTitle] = useState("Nuova sessione");
+  const [title, setTitle] = useState("");
   const [items, setItems] = useState<ChecklistItemIn[]>([
     { title: "", description: "" },
   ]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [paused, setPaused] = useState<Session[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [runs, setRuns] = useState<WikiRunSummary[]>([]);
+  const [optionsOpen, setOptionsOpen] = useState(false);
 
   useEffect(() => {
     api
@@ -30,14 +38,19 @@ export function PreSession({ onSessionCreated }: Props) {
   useEffect(() => {
     api
       .listSessions()
-      .then((all) => setPaused(all.filter((x) => x.ended_at === null)))
+      .then(setSessions)
       .catch((e) => setError(String(e)));
+    // Wiki status chips are decoration: a failure here must not block the page.
+    api
+      .listWikiRuns()
+      .then(setRuns)
+      .catch(() => setRuns([]));
   }, []);
 
-  async function resume(id: string) {
+  async function open(sess: Session) {
     setError(null);
     try {
-      onSessionCreated(await api.getSession(id));
+      onSessionCreated(await api.getSession(sess.id));
     } catch (e) {
       setError(String(e));
     }
@@ -80,7 +93,10 @@ export function PreSession({ onSessionCreated }: Props) {
       .filter((i) => i.title.length > 0);
     setBusy(true);
     try {
-      const sess = await api.createSession(title.trim() || "Sessione", cleaned);
+      const sess = await api.createSession(
+        title.trim() || "Nuova sessione",
+        cleaned,
+      );
       onSessionCreated(sess);
     } catch (e) {
       setError(String(e));
@@ -90,101 +106,112 @@ export function PreSession({ onSessionCreated }: Props) {
   }
 
   return (
-    <div className="max-w-4xl mx-auto p-6 grid md:grid-cols-[240px_1fr] gap-6">
-      <aside>
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500 mb-2">
-          Template
-        </h2>
-        <TemplatePicker
-          templates={templates}
-          selectedId={selectedTemplateId}
-          onSelect={selectTemplate}
+    <div className="mx-auto flex max-w-[720px] flex-col gap-8 px-6 py-12">
+      <header className="flex flex-col gap-1 text-center">
+        <h1 className="font-display text-4xl font-bold tracking-tight text-white">
+          Filo
+        </h1>
+        <p className="text-ink-300">Appunti automatici dalle tue riunioni</p>
+      </header>
+
+      <form
+        className="flex flex-col gap-3 sm:flex-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy) void start();
+        }}
+      >
+        <input
+          className="focus-ring min-w-0 flex-1 rounded-xl border border-ink-600 bg-ink-800 px-4 py-3 font-display text-lg text-white placeholder:text-ink-300"
+          aria-label="Titolo riunione"
+          placeholder="Di cosa parlate?"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
         />
-      </aside>
-      <section className="flex flex-col gap-4">
-        {paused.length > 0 && (
-          <div className="flex flex-col gap-2">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-              Riunioni in pausa
-            </h3>
-            {paused.map((p) => (
-              <div
-                key={p.id}
-                className="flex items-center justify-between gap-2 rounded border border-slate-200 p-2 bg-white"
-              >
-                <span className="min-w-0 truncate">{p.title}</span>
-                <button
-                  type="button"
-                  onClick={() => void resume(p.id)}
-                  className="px-3 py-1 text-sm rounded bg-slate-900 text-white hover:bg-slate-800"
-                >
-                  Riprendi
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <label className="flex flex-col gap-1">
-          <span className="text-sm text-slate-600">Titolo sessione</span>
-          <input
-            className="rounded border border-slate-300 px-3 py-2"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </label>
-        <div className="flex flex-col gap-2">
-          <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Checklist (facoltativa)
-          </h3>
-          {items.map((it, i) => (
-            <div
-              key={i}
-              className="grid grid-cols-[1fr_auto] gap-2 items-start rounded border border-slate-200 p-2 bg-white"
-            >
-              <div className="flex flex-col gap-1">
-                <input
-                  className="rounded border border-slate-300 px-2 py-1"
-                  placeholder="Titolo punto"
-                  value={it.title}
-                  onChange={(e) => updateItem(i, { title: e.target.value })}
-                />
-                <input
-                  className="rounded border border-slate-200 px-2 py-1 text-sm"
-                  placeholder="Descrizione (opzionale)"
-                  value={it.description ?? ""}
-                  onChange={(e) =>
-                    updateItem(i, { description: e.target.value })
-                  }
-                />
-              </div>
-              <button
-                type="button"
-                aria-label="rimuovi"
-                className="text-slate-500 hover:text-rose-600 text-xl px-2"
-                onClick={() => removeItem(i)}
-              >
-                ×
-              </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            onClick={addItem}
-            className="self-start text-sm text-slate-600 hover:text-slate-900"
-          >
-            + Aggiungi punto
-          </button>
-        </div>
-        {error && <p className="text-sm text-rose-600">{error}</p>}
+        <button
+          type="submit"
+          disabled={busy}
+          className="btn-primary px-6 py-3 text-base"
+        >
+          Nuova riunione
+        </button>
+      </form>
+      {error && <p className="text-sm text-bad">{error}</p>}
+
+      <div className="flex flex-col gap-3">
         <button
           type="button"
-          disabled={busy}
-          onClick={start}
-          className="self-start px-4 py-2 rounded bg-slate-900 text-white font-medium hover:bg-slate-800 disabled:opacity-50"
+          aria-expanded={optionsOpen}
+          aria-controls="pre-session-options"
+          onClick={() => setOptionsOpen((o) => !o)}
+          className="btn-ghost self-start"
         >
-          Crea sessione
+          <span aria-hidden="true">{optionsOpen ? "▾" : "▸"}</span>
+          Opzioni
         </button>
-      </section>
+        {optionsOpen && (
+          <div
+            id="pre-session-options"
+            className="panel grid gap-6 p-4 md:grid-cols-[220px_1fr]"
+          >
+            <div className="flex flex-col gap-2">
+              <h2 className="label">Template</h2>
+              <TemplatePicker
+                templates={templates}
+                selectedId={selectedTemplateId}
+                onSelect={selectTemplate}
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <h2 className="label">Checklist (facoltativa)</h2>
+              {items.map((it, i) => (
+                <div
+                  key={i}
+                  className="grid grid-cols-[1fr_auto] items-start gap-2 rounded-lg border border-ink-600 bg-ink-900 p-2"
+                >
+                  <div className="flex flex-col gap-1">
+                    <input
+                      className="focus-ring rounded-md border border-ink-600 bg-ink-800 px-2 py-1 text-ink-100 placeholder:text-ink-300"
+                      placeholder="Titolo punto"
+                      value={it.title}
+                      onChange={(e) => updateItem(i, { title: e.target.value })}
+                    />
+                    <input
+                      className="focus-ring rounded-md border border-ink-600 bg-ink-800 px-2 py-1 text-sm text-ink-100 placeholder:text-ink-300"
+                      placeholder="Descrizione (opzionale)"
+                      value={it.description ?? ""}
+                      onChange={(e) =>
+                        updateItem(i, { description: e.target.value })
+                      }
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="rimuovi"
+                    className="btn-ghost px-2 text-xl"
+                    onClick={() => removeItem(i)}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={addItem}
+                className="btn-ghost self-start"
+              >
+                + Aggiungi punto
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <MeetingList
+        sessions={sessions}
+        runs={runs}
+        onOpen={(x) => void open(x)}
+      />
     </div>
   );
 }

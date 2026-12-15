@@ -10,7 +10,12 @@ export default {
       ...Object.fromEntries(
         Object.entries(colors).filter(([k]) => k !== "violet" && k !== "cyan"),
       ),
-      violet: { DEFAULT: "#7c5cff", 600: "#6d4aff", 700: "#5f3ef5" },
+      violet: {
+        DEFAULT: "#7c5cff",
+        300: "#a48bff",
+        600: "#6d4aff",
+        700: "#5f3ef5",
+      },
       cyan: { DEFAULT: "#22d3ee" },
     },
     extend: {

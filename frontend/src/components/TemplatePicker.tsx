@@ -6,17 +6,22 @@ interface Props {
   onSelect: (id: string | null) => void;
 }
 
+function optionClass(selected: boolean): string {
+  return `focus-ring text-left rounded-lg border px-3 py-2 text-sm transition-colors ${
+    selected
+      ? "border-violet bg-violet/15 text-white"
+      : "border-ink-600 bg-ink-800 text-ink-100 hover:bg-ink-700"
+  }`;
+}
+
 export function TemplatePicker({ templates, selectedId, onSelect }: Props) {
   return (
     <div className="flex flex-col gap-2">
       <button
         type="button"
+        aria-pressed={selectedId === null}
         onClick={() => onSelect(null)}
-        className={`text-left rounded border px-3 py-2 text-sm ${
-          selectedId === null
-            ? "border-slate-900 bg-slate-900 text-white"
-            : "border-slate-300 hover:bg-slate-100"
-        }`}
+        className={optionClass(selectedId === null)}
       >
         Partire da zero
       </button>
@@ -24,15 +29,12 @@ export function TemplatePicker({ templates, selectedId, onSelect }: Props) {
         <button
           key={t.id}
           type="button"
+          aria-pressed={selectedId === t.id}
           onClick={() => onSelect(t.id)}
-          className={`text-left rounded border px-3 py-2 text-sm ${
-            selectedId === t.id
-              ? "border-slate-900 bg-slate-900 text-white"
-              : "border-slate-300 hover:bg-slate-100"
-          }`}
+          className={optionClass(selectedId === t.id)}
         >
           <div className="font-medium">{t.name}</div>
-          <div className="text-xs opacity-75">{t.items.length} punti</div>
+          <div className="text-xs text-ink-300">{t.items.length} punti</div>
         </button>
       ))}
     </div>

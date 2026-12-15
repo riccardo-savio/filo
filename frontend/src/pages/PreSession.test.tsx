@@ -11,6 +11,7 @@ vi.mock("../lib/api", () => ({
     createSession: vi.fn(),
     listSessions: vi.fn(),
     getSession: vi.fn(),
+    listWikiRuns: vi.fn(),
   },
 }));
 
@@ -30,6 +31,7 @@ afterEach(() => {
 describe("PreSession", () => {
   beforeEach(() => {
     vi.mocked(api.listSessions).mockResolvedValue([]);
+    vi.mocked(api.listWikiRuns).mockResolvedValue([]);
   });
 
   it("starts a session with no checklist items", async () => {
@@ -39,7 +41,7 @@ describe("PreSession", () => {
     render(<PreSession onSessionCreated={onCreated} />);
 
     await userEvent.click(
-      screen.getByRole("button", { name: /crea sessione/i }),
+      screen.getByRole("button", { name: "Nuova riunione" }),
     );
 
     await waitFor(() =>
@@ -49,7 +51,53 @@ describe("PreSession", () => {
     expect(screen.queryByText(/almeno un punto/i)).toBeNull();
   });
 
-  it("lists paused sessions and resumes one", async () => {
+  it("creates a session with the typed title, also on Enter", async () => {
+    vi.mocked(api.listTemplates).mockResolvedValue([]);
+    vi.mocked(api.createSession).mockResolvedValue(session);
+    render(<PreSession onSessionCreated={vi.fn()} />);
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Di cosa parlate?"),
+      "Sprint planning{Enter}",
+    );
+
+    await waitFor(() =>
+      expect(api.createSession).toHaveBeenCalledWith("Sprint planning", []),
+    );
+  });
+
+  it("keeps template and checklist inside the Opzioni disclosure", async () => {
+    vi.mocked(api.listTemplates).mockResolvedValue([]);
+    render(<PreSession onSessionCreated={vi.fn()} />);
+
+    expect(screen.queryByText("Partire da zero")).toBeNull();
+    expect(screen.queryByPlaceholderText("Titolo punto")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: /opzioni/i }));
+
+    expect(screen.getByText("Partire da zero")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Titolo punto")).toBeTruthy();
+  });
+
+  it("sends checklist items entered in Opzioni", async () => {
+    vi.mocked(api.listTemplates).mockResolvedValue([]);
+    vi.mocked(api.createSession).mockResolvedValue(session);
+    render(<PreSession onSessionCreated={vi.fn()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /opzioni/i }));
+    await userEvent.type(screen.getByPlaceholderText("Titolo punto"), "Budget");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nuova riunione" }),
+    );
+
+    await waitFor(() =>
+      expect(api.createSession).toHaveBeenCalledWith("Nuova sessione", [
+        { title: "Budget", description: null },
+      ]),
+    );
+  });
+
+  it("lists paused/ sessions and resumes one", async () => {
     const paused: Session = { ...session, id: "p1", title: "Riunione sospesa" };
     const done: Session = {
       ...session,
@@ -63,11 +111,12 @@ describe("PreSession", () => {
     const onCreated = vi.fn();
     render(<PreSession onSessionCreated={onCreated} />);
 
-    expect(await screen.findByText("Riunioni in pausa")).toBeTruthy();
+    expect(await screen.findByText("Riunioni recenti")).toBeTruthy();
     expect(screen.getByText("Riunione sospesa")).toBeTruthy();
-    expect(screen.queryByText("Riunione finita")).toBeNull();
+    expect(screen.getByText("Riunione finita")).toBeTruthy();
+    expect(api.listWikiRuns).toHaveBeenCalledTimes(1);
 
-    await userEvent.click(screen.getByRole("button", { name: /riprendi/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Riprendi" }));
 
     await waitFor(() => expect(api.getSession).toHaveBeenCalledWith("p1"));
     expect(onCreated).toHaveBeenCalledWith(paused);
