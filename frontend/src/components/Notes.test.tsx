@@ -405,4 +405,30 @@ describe("Notes line editor", () => {
       }),
     );
   });
+
+  it("keeps a note on one line (paste and Shift+Enter)", async () => {
+    const user = userEvent.setup();
+    render(
+      <Notes sessionId="x" sections={sections("Primo")} readOnly={false} />,
+    );
+    const line = screen.getByLabelText("Riga") as HTMLTextAreaElement;
+    fireEvent.change(line, { target: { value: "a\n  b" } });
+    expect(line.value).toBe("a b");
+    await user.click(line);
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(line.value).toBe("a b");
+    expect(api.patchBlock).not.toHaveBeenCalled();
+  });
+
+  it("ignores Enter while an IME composition is active", () => {
+    render(
+      <Notes sessionId="x" sections={sections("Primo")} readOnly={false} />,
+    );
+    const line = screen.getByLabelText("Riga");
+    line.focus();
+    fireEvent.change(line, { target: { value: "Primo e" } });
+    fireEvent.keyDown(line, { key: "Enter", isComposing: true });
+    expect(document.activeElement).toBe(line);
+    expect(api.patchBlock).not.toHaveBeenCalled();
+  });
 });

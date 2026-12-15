@@ -41,6 +41,16 @@ const FRESH_MS = 4000;
 const INPUT =
   "focus-ring rounded-md bg-transparent px-2 py-1 text-sm text-ink-100 placeholder:text-ink-300 focus-visible:ring-offset-0";
 
+/** A note is one line: any whitespace run containing a newline becomes a space. */
+const oneLine = (t: string) => t.replace(/\s*[\r\n]\s*/g, " ");
+
+/** Enter commits (blur); Shift+Enter adds nothing; IME confirmation is ignored. */
+function enterToCommit(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  if (!e.shiftKey) e.currentTarget.blur();
+}
+
 /** Single-row textarea that wraps and grows to fit its content. */
 function GrowArea({
   inputRef,
@@ -58,6 +68,20 @@ function GrowArea({
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [value]);
+  // Re-measure when the width changes (wrapping differs), not just the text.
+  useEffect(() => {
+    const el = local.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight}px`;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
     <textarea
       {...rest}
@@ -302,7 +326,7 @@ function SectionView({
   function addOnBlur(text: string) {
     setAdding(false);
     setNewText("");
-    const trimmed = text.trim();
+    const trimmed = oneLine(text).trim();
     if (!trimmed) return;
     let created: NoteBlock | undefined;
     void save(
@@ -363,14 +387,9 @@ function SectionView({
               aria-label="Nuova riga"
               className={`${INPUT} w-full border border-ink-600 bg-ink-900`}
               value={newText}
-              onChange={(e) => setNewText(e.target.value)}
+              onChange={(e) => setNewText(oneLine(e.target.value))}
               onBlur={(e) => addOnBlur(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  e.currentTarget.blur();
-                }
-              }}
+              onKeyDown={enterToCommit}
             />
           </li>
         )}
@@ -449,7 +468,7 @@ function BlockRow({
   function commit() {
     focused.current = false;
     if (draft === null) return;
-    const text = draft.trim();
+    const text = oneLine(draft).trim();
     if (text && text !== block.text) {
       report(text, false);
       setUnsaved(false);
@@ -494,18 +513,13 @@ function BlockRow({
           focused.current = true;
         }}
         onChange={(e) => {
-          const value = e.target.value;
+          const value = oneLine(e.target.value);
           setDraft(value);
           report(value, true);
           if (value.trim() === block.text) setUnsaved(false);
         }}
         onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            e.currentTarget.blur();
-          }
-        }}
+        onKeyDown={enterToCommit}
       />
       {block.author === "user" && (
         <span className="chip border-cyan/30 bg-cyan/10 text-cyan">tua</span>
