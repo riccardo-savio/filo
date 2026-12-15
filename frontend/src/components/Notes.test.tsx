@@ -306,7 +306,9 @@ describe("Notes drafts", () => {
         readOnly={false}
       />,
     );
-    await waitFor(() => expect(screen.queryByText("Primo!")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("Primo!", { selector: "span" })).toBeNull(),
+    );
     expect(screen.getByDisplayValue("Primo!")).toBeTruthy();
     expect(api.addBlock).toHaveBeenCalledTimes(1);
   });
@@ -384,5 +386,23 @@ describe("Notes drafts", () => {
       vi.advanceTimersByTime(4100);
     });
     expect(screen.queryByText("nuovo")).toBeNull();
+  });
+});
+
+describe("Notes line editor", () => {
+  it("renders block lines in a wrapping textarea and Enter commits", async () => {
+    const user = userEvent.setup();
+    render(
+      <Notes sessionId="x" sections={sections("Primo")} readOnly={false} />,
+    );
+    const line = screen.getByLabelText("Riga");
+    expect(line.tagName).toBe("TEXTAREA");
+    await user.click(line);
+    await user.type(line, " esteso{Enter}");
+    await waitFor(() =>
+      expect(api.patchBlock).toHaveBeenCalledWith("b1", {
+        text: "Primo esteso",
+      }),
+    );
   });
 });

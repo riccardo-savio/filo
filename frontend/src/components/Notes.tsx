@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { dropTarget } from "../lib/notesOrder";
 import { useReducedMotion } from "../lib/motion";
@@ -40,6 +40,37 @@ const FRESH_MS = 4000;
 // Inline inputs blend into the line: transparent, violet focus ring.
 const INPUT =
   "focus-ring rounded-md bg-transparent px-2 py-1 text-sm text-ink-100 placeholder:text-ink-300 focus-visible:ring-offset-0";
+
+/** Single-row textarea that wraps and grows to fit its content. */
+function GrowArea({
+  inputRef,
+  value,
+  className = "",
+  ...rest
+}: Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, "rows"> & {
+  inputRef?: React.MutableRefObject<HTMLTextAreaElement | null>;
+  value: string;
+}) {
+  const local = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const el = local.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+  return (
+    <textarea
+      {...rest}
+      rows={1}
+      value={value}
+      ref={(el) => {
+        local.current = el;
+        if (inputRef) inputRef.current = el;
+      }}
+      className={`${className} resize-none overflow-hidden`}
+    />
+  );
+}
 
 export function Notes({ sessionId, sections, readOnly, onError }: Props) {
   // Tracked save; resolves to false (after reporting) when it failed.
@@ -259,6 +290,7 @@ function SectionView({
   } | null>(null);
   const title = titleDraft?.base === section.title ? titleDraft.value : null;
   const [adding, setAdding] = useState(false);
+  const [newText, setNewText] = useState("");
 
   function renameOnBlur() {
     const next = (title ?? section.title).trim();
@@ -269,6 +301,7 @@ function SectionView({
 
   function addOnBlur(text: string) {
     setAdding(false);
+    setNewText("");
     const trimmed = text.trim();
     if (!trimmed) return;
     let created: NoteBlock | undefined;
@@ -325,13 +358,18 @@ function SectionView({
         ))}
         {adding && (
           <li>
-            <input
+            <GrowArea
               autoFocus
               aria-label="Nuova riga"
               className={`${INPUT} w-full border border-ink-600 bg-ink-900`}
+              value={newText}
+              onChange={(e) => setNewText(e.target.value)}
               onBlur={(e) => addOnBlur(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
               }}
             />
           </li>
@@ -376,7 +414,7 @@ function BlockRow({
   const focused = useRef(false);
   // Mirrors `unsaved` for the effect below, which runs on server text only.
   const unsavedRef = useRef(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const reduced = useReducedMotion();
 
   function setUnsaved(value: boolean) {
@@ -439,7 +477,7 @@ function BlockRow({
         e.stopPropagation();
         onDrop(e);
       }}
-      className={`group flex items-center gap-2 rounded-md px-1 transition-colors hover:bg-ink-700 ${
+      className={`group flex items-start gap-2 rounded-md px-1 transition-colors hover:bg-ink-700 ${
         block.author === "user"
           ? "bg-cyan/[0.08]"
           : isFresh
@@ -447,8 +485,8 @@ function BlockRow({
             : ""
       }`}
     >
-      <input
-        ref={inputRef}
+      <GrowArea
+        inputRef={inputRef}
         aria-label="Riga"
         className={`${INPUT} min-w-0 flex-1`}
         value={draft ?? block.text}
@@ -463,7 +501,10 @@ function BlockRow({
         }}
         onBlur={commit}
         onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
         }}
       />
       {block.author === "user" && (

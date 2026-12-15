@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { obsidianUrl } from "../lib/obsidian";
-import { IconExternal } from "./icons";
 import type { WikiPageOutcome, WikiRun } from "../lib/types";
 
 const POLL_MS = 1500;
@@ -161,7 +160,6 @@ export function WikiSummary({
                 {p.path && (
                   <a className={LINK} href={obsidianUrl(p.path)}>
                     Apri in Obsidian ↗
-                    <IconExternal className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
                 )}
               </div>

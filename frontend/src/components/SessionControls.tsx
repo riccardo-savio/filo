@@ -56,48 +56,59 @@ export function SessionControls({
       <h1 className="min-w-0 truncate font-display text-lg font-semibold text-white">
         {title}
       </h1>
-      <div className="flex items-center gap-3">
-        <Waveform active={recording} getLevel={getLevel} />
-        <span className="w-36 whitespace-nowrap text-right font-mono text-sm tabular-nums text-ink-300">
-          {recording ? fmtElapsed(elapsed) : "non registrando"}
-        </span>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-ink-300">Sorgente</span>
-          <select
-            disabled={recording}
-            value={source}
-            onChange={(e) => onSourceChange(e.target.value as AudioSource)}
-            className="focus-ring rounded-lg border border-ink-600 bg-ink-700 px-2 py-1 text-sm text-ink-100 disabled:opacity-50"
-            title="La condivisione audio da schermo funziona solo per singole schede di Chrome/Edge."
-          >
-            <option value="microphone">Microfono</option>
-            <option value="tab">
-              Scheda Chrome (con 'Condividi audio scheda')
-            </option>
-            <option value="chrome">Microfono – trascrizione di Chrome</option>
-            <option value="demo">Demo (trascrizione simulata)</option>
-          </select>
-        </label>
+      <div className="flex shrink-0 items-center gap-3">
+        {!ended && (
+          <>
+            <Waveform active={recording} getLevel={getLevel} />
+            <span className="w-36 whitespace-nowrap text-right font-mono text-sm tabular-nums text-ink-300">
+              {recording ? fmtElapsed(elapsed) : "non registrando"}
+            </span>
+            <label className="flex items-center gap-2 text-sm">
+              <span className="hidden text-ink-300 lg:inline">Sorgente</span>
+              <select
+                aria-label="Sorgente"
+                disabled={recording}
+                value={source}
+                onChange={(e) => onSourceChange(e.target.value as AudioSource)}
+                className="focus-ring max-w-[15rem] truncate rounded-lg border border-ink-600 bg-ink-700 px-2 py-1 text-sm text-ink-100 disabled:opacity-50"
+                title="La condivisione audio da schermo funziona solo per singole schede di Chrome/Edge."
+              >
+                <option value="microphone">Microfono</option>
+                <option value="tab">
+                  Scheda Chrome (con 'Condividi audio scheda')
+                </option>
+                <option value="chrome">
+                  Microfono – trascrizione di Chrome
+                </option>
+                <option value="demo">Demo (trascrizione simulata)</option>
+              </select>
+            </label>
+          </>
+        )}
         {ended ? (
-          <span className="text-sm text-ink-300">Sessione terminata</span>
+          <span className="whitespace-nowrap text-sm text-ink-300">
+            Sessione terminata
+          </span>
         ) : ending ? (
-          <span className="text-sm text-ink-300">Terminazione in corso…</span>
+          <span className="whitespace-nowrap text-sm text-ink-300">
+            Terminazione in corso…
+          </span>
         ) : (
           <>
             {recording ? (
-              <button onClick={onStop} className="btn-ghost">
+              <button onClick={onStop} className="btn-ghost whitespace-nowrap">
                 Interrompi
               </button>
             ) : (
               <button
                 onClick={onStart}
                 disabled={offline}
-                className="btn-primary"
+                className="btn-primary whitespace-nowrap"
               >
                 Avvia
               </button>
             )}
-            <button onClick={onEnd} className="btn-danger">
+            <button onClick={onEnd} className="btn-danger whitespace-nowrap">
               Termina riunione
             </button>
           </>
