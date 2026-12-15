@@ -58,6 +58,16 @@ Manual transitions (confirm / reject / toggle) are pure functions in `services/i
 
 **Wire protocol.** The browser sends 10 s WebM/Opus clips every 8 s (2 s overlap) over `/ws/sessions/{id}` as binary frames. The "trascrizione di Chrome" and "Demo" sources instead send JSON text frames `{"type": "transcript_text", "text": ...}` that bypass transcription and go straight into the `TranscriptBuffer`. The backend pushes `transcript_set`, `checklist_delta`, `suggestions_set`, `notes_set`, `log` (dev pane, `DEV_LOG_TO_WS`) and `error` events; the frontend decodes them with `lib/wsEvents.ts` into the `state/liveSession.ts` reducer. REST endpoints under `/api` cover session CRUD and `/end`, templates, item actions (confirm / reject / toggle / add), suggestions (accept / reject) and notes (sections: add / rename; blocks: add / edit / move / delete).
 
+## Frontend UI ("Studio scuro")
+
+Dark theme, notes-first meeting screen (notes document, subtitle strip with the last two sentences, side rail whose Checklist / Suggerimenti / Trascrizione / Dev log panels overlay the notes, header with live waveform and timer). Conventions:
+
+- Design tokens live in `frontend/tailwind.config.js`; shared component classes in `frontend/src/index.css`. Icons are inline SVGs in `components/icons.tsx`: no icon or component libraries. Fonts come only from `@fontsource/*` (Space Grotesk, Inter, JetBrains Mono), never a network font.
+- Palette rule: filled buttons use `violet-600`; violet text on dark surfaces uses `violet-300`; `violet` DEFAULT only for fills, borders, rings and waveform bars; cyan marks the user, success/warning/danger only states. Text contrast must stay at least 4.5:1 (never faint `#5d6578` for readable text); icon-only buttons need an `aria-label`.
+- Animations respect `prefers-reduced-motion` (`lib/motion.ts`).
+- Notes are single-line: newlines are collapsed to spaces when a block is saved.
+- UI copy stays Italian; keep existing labels ("Avvia", "Termina riunione", ...) since tests rely on them.
+
 ## Non-goals (do not propose unless asked)
 
 No auth, no RAG/vector DB, no summarization beyond the wiki ingest, no diarization, no multi-language, no Docker/K8s. Tech stack is fixed: FastAPI + SQLAlchemy + SQLite, React + Vite + TS + Tailwind.
@@ -66,4 +76,4 @@ No auth, no RAG/vector DB, no summarization beyond the wiki ingest, no diarizati
 
 Backend (`backend/tests/`): classifier rules, item transitions, LLM output parsing, transcript buffer, runtime (audio queue, periodic loop, notes cycle, stop during an in-flight call), session lifecycle (pause / resume / end), note ownership rules, notes REST API, mock LLM, and REST/WebSocket endpoints, plus the wiki (file helpers, git wrapper, ingest pipeline, wiki REST API; git runs for real, only inside `tmp_path`). `conftest.py` points `DATABASE_URL` at a throwaway SQLite file before importing the app and recreates tables per test; it sets `WIKI_ENABLED=false` and a throwaway `WIKI_DIR` globally (tests must never touch `~/FiloWiki`), and the `wiki_root` fixture gives an isolated, enabled wiki folder; external services are replaced by the fakes in `tests/fakes.py`. The real LLM/ASR adapters are **not** exercised — keep it that way; add adapter tests only with recorded fixtures, never live HTTP.
 
-Frontend (`frontend/src/**/*.test.ts(x)`, Vitest + Testing Library, jsdom): WS event parsing, the live-session reducer, the session socket hook (reconnect, 4001 retry), note ordering, and `Checklist`, `Notes`, `PreSession`, `LiveSession` and `WikiSummary` interactions with the API module mocked.
+Frontend (`frontend/src/**/*.test.ts(x)`, Vitest + Testing Library, jsdom): WS event parsing, the live-session reducer, the session socket hook (reconnect, 4001 retry), note ordering, the pure helpers (`subtitles`, `waveform`, `motion`), and `Checklist`, `Notes`, `SideRail`, `SubtitleStrip`, `MeetingList`, `Waveform`, `SessionControls`, `PreSession`, `LiveSession` and `WikiSummary` interactions with the API module mocked.
