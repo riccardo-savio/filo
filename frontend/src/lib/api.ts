@@ -6,6 +6,7 @@ import type {
   Session,
   Template,
   WikiRun,
+  WikiRunSummary,
 } from "./types";
 
 const BASE =
@@ -120,6 +121,8 @@ export const api = {
     }),
   deleteBlock: (blockId: string) =>
     request<void>(`/api/notes/blocks/${blockId}`, { method: "DELETE" }),
+
+  listWikiRuns: () => request<WikiRunSummary[]>("/api/wiki/runs"),
 
   /** `null` when no wiki run exists (yet) for the session (404). */
   getWiki: async (sessionId: string): Promise<WikiRun | null> => {

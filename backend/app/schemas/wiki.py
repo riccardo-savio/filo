@@ -20,3 +20,10 @@ class WikiRunOut(BaseModel):
     pages: list[WikiPageOut]
     can_retry: bool
     can_revert: bool
+
+
+class WikiRunSummaryOut(BaseModel):
+    session_id: str
+    status: RunStatus
+    review: int  # pages "da controllare"
+    failed: int  # failed + conflicting pages

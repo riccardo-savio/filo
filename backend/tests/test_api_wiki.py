@@ -382,6 +382,39 @@ def test_recover_interrupted_marks_failed_and_allows_retry(
     assert _wait_done(client, session_id)["status"] == "done"
 
 
+def test_list_runs_empty(client: TestClient) -> None:
+    resp = client.get("/api/wiki/runs")
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+def test_list_runs_reports_status_and_counts(
+    client: TestClient,
+    session_id: str,
+    session_with_items: Callable[[int], str],
+) -> None:
+    other = session_with_items(0)
+    pages = [
+        {"name": "A", "outcome": "created"},
+        {"name": "B", "outcome": "review"},
+        {"name": "C", "outcome": "conflict"},
+    ]
+    save_run(session_id, status=RunStatus.DONE, pages=pages)
+    save_run(other, status=RunStatus.FAILED)
+
+    body = {r["session_id"]: r for r in client.get("/api/wiki/runs").json()}
+
+    assert len(body) == 2
+    assert body[session_id] == {
+        "session_id": session_id,
+        "status": "done",
+        "review": 1,
+        "failed": 1,
+    }
+    assert body[other]["status"] == "failed"
+    assert body[other]["review"] == 0 and body[other]["failed"] == 0
+
+
 class _GatedLLM:
     """Answers every call with a page, but only once ``gate`` is set."""
 

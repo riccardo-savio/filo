@@ -105,3 +105,10 @@ export interface WikiRun {
   can_retry: boolean;
   can_revert: boolean;
 }
+
+export interface WikiRunSummary {
+  session_id: string;
+  status: WikiRunStatus;
+  review: number;
+  failed: number;
+}

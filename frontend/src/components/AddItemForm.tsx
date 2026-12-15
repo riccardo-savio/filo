@@ -1,5 +1,8 @@
 import { useState } from "react";
 
+const FIELD =
+  "focus-ring rounded-md border border-ink-600 bg-ink-900 px-2 py-1 text-sm text-ink-100 placeholder:text-ink-300 focus-visible:ring-offset-0";
+
 interface Props {
   onAdd: (title: string, description: string | null) => Promise<unknown> | void;
 }
@@ -32,10 +35,10 @@ export function AddItemForm({ onAdd }: Props) {
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-dashed border-slate-300 bg-white p-2 flex flex-col gap-2">
+    <div className="mt-3 rounded-lg border border-dashed border-ink-600 bg-ink-800 p-2 flex flex-col gap-2">
       <div className="flex gap-2">
         <input
-          className="flex-1 rounded border border-slate-300 px-2 py-1 text-sm"
+          className={`${FIELD} flex-1`}
           placeholder="Aggiungi un nuovo punto…"
           value={title}
           disabled={busy}
@@ -52,14 +55,15 @@ export function AddItemForm({ onAdd }: Props) {
           type="button"
           disabled={busy || !title.trim()}
           onClick={() => void submit()}
-          className="px-3 py-1 text-sm rounded bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40"
+          aria-label="Aggiungi punto"
+          className="btn-primary px-3 py-1"
         >
           +
         </button>
       </div>
       {expanded && (
         <input
-          className="rounded border border-slate-200 px-2 py-1 text-sm"
+          className={FIELD}
           placeholder="Descrizione (opzionale)"
           value={description}
           disabled={busy}
@@ -72,7 +76,7 @@ export function AddItemForm({ onAdd }: Props) {
           }}
         />
       )}
-      {error && <p className="text-xs text-rose-600">{error}</p>}
+      {error && <p className="text-xs text-bad">{error}</p>}
     </div>
   );
 }

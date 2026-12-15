@@ -52,7 +52,22 @@ export function useAudioCapture({
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const levelBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const inFlight = useRef<Set<MediaRecorder>>(new Set());
+
+  const getLevel = useCallback((): number => {
+    const a = analyserRef.current;
+    if (!a) return 0;
+    let buf = levelBufRef.current;
+    if (!buf || buf.length !== a.fftSize) {
+      buf = new Float32Array(a.fftSize);
+      levelBufRef.current = buf;
+    }
+    a.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    return Math.min(1, Math.sqrt(sum / buf.length));
+  }, []);
 
   const stride = Math.max(1000, clipMs - overlapMs);
 
@@ -190,5 +205,5 @@ export function useAudioCapture({
 
   useEffect(() => () => stop(), [stop]);
 
-  return { recording, start, stop };
+  return { recording, start, stop, getLevel };
 }

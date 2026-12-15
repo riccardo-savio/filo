@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -28,8 +34,21 @@ const sections = (
   },
 ];
 
+function stubReducedMotion(reduced: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn().mockReturnValue({
+      matches: reduced,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  );
+}
+
 afterEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("Notes", () => {
@@ -287,7 +306,9 @@ describe("Notes drafts", () => {
         readOnly={false}
       />,
     );
-    await waitFor(() => expect(screen.queryByText("Primo!")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("Primo!", { selector: "span" })).toBeNull(),
+    );
     expect(screen.getByDisplayValue("Primo!")).toBeTruthy();
     expect(api.addBlock).toHaveBeenCalledTimes(1);
   });
@@ -324,5 +345,104 @@ describe("Notes drafts", () => {
 
     expect(api.deleteBlock).toHaveBeenCalledWith("b1");
     expect(api.addBlock).not.toHaveBeenCalled();
+  });
+
+  function withNewLlmLine() {
+    const first = sections();
+    const next: NoteSection[] = [
+      {
+        ...first[0],
+        blocks: [
+          ...first[0].blocks,
+          { id: "b2", text: "Nuova", author: "llm", order: 1 },
+        ],
+      },
+    ];
+    return { first, next };
+  }
+
+  it("fades the nuovo chip when motion is allowed", () => {
+    stubReducedMotion(false);
+    const { first, next } = withNewLlmLine();
+    const { rerender } = render(
+      <Notes sessionId="x" sections={first} readOnly={false} />,
+    );
+    rerender(<Notes sessionId="x" sections={next} readOnly={false} />);
+    const chips = screen.getAllByText("nuovo");
+    expect(chips[chips.length - 1].className).toContain("transition-opacity");
+  });
+
+  it("shows the nuovo chip statically, then removes it, with reduced motion", () => {
+    stubReducedMotion(true);
+    vi.useFakeTimers();
+    const { first, next } = withNewLlmLine();
+    const { rerender } = render(
+      <Notes sessionId="x" sections={first} readOnly={false} />,
+    );
+    rerender(<Notes sessionId="x" sections={next} readOnly={false} />);
+    const chip = screen.getByText("nuovo");
+    expect(chip.className).not.toContain("transition-opacity");
+    act(() => {
+      vi.advanceTimersByTime(4100);
+    });
+    expect(screen.queryByText("nuovo")).toBeNull();
+  });
+});
+
+describe("Notes line editor", () => {
+  it("renders block lines in a wrapping textarea and Enter commits", async () => {
+    const user = userEvent.setup();
+    render(
+      <Notes sessionId="x" sections={sections("Primo")} readOnly={false} />,
+    );
+    const line = screen.getByLabelText("Riga");
+    expect(line.tagName).toBe("TEXTAREA");
+    await user.click(line);
+    await user.type(line, " esteso{Enter}");
+    await waitFor(() =>
+      expect(api.patchBlock).toHaveBeenCalledWith("b1", {
+        text: "Primo esteso",
+      }),
+    );
+  });
+
+  it("keeps a note on one line (paste and Shift+Enter)", async () => {
+    const user = userEvent.setup();
+    render(
+      <Notes sessionId="x" sections={sections("Primo")} readOnly={false} />,
+    );
+    const line = screen.getByLabelText("Riga") as HTMLTextAreaElement;
+    fireEvent.change(line, { target: { value: "a\n  b" } });
+    expect(line.value).toBe("a b");
+    await user.click(line);
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(line.value).toBe("a b");
+    expect(api.patchBlock).not.toHaveBeenCalled();
+  });
+
+  it("ignores Enter while an IME composition is active", () => {
+    render(
+      <Notes sessionId="x" sections={sections("Primo")} readOnly={false} />,
+    );
+    const line = screen.getByLabelText("Riga");
+    line.focus();
+    fireEvent.change(line, { target: { value: "Primo e" } });
+    fireEvent.keyDown(line, { key: "Enter", isComposing: true });
+    expect(document.activeElement).toBe(line);
+    expect(api.patchBlock).not.toHaveBeenCalled();
+  });
+
+  it("ignores Enter during IME composition in the section title inputs", async () => {
+    const user = userEvent.setup();
+    render(<Notes sessionId="x" sections={sections()} readOnly={false} />);
+    const title = screen.getByLabelText("Titolo sezione");
+    title.focus();
+    fireEvent.keyDown(title, { key: "Enter", isComposing: true });
+    expect(document.activeElement).toBe(title);
+
+    await user.click(screen.getByRole("button", { name: "+ sezione" }));
+    const input = screen.getByLabelText("Nuova sezione");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(document.activeElement).toBe(input);
   });
 });

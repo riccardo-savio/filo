@@ -8,7 +8,7 @@ meeting, transcribes it live, ticks topics off your checklist as they come
 up and keeps a set of editable live notes, so you can see at a glance what's
 still left to cover.
 
-![Filo following a scripted sales call](docs/assets/demo.gif)
+![Filo home: a "Nuova riunione" box and the recent meetings with their state](docs/assets/home.jpg)
 
 > Proof of concept: Italian-only, single-user, local-only, no auth.
 
@@ -31,10 +31,12 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:5173>, pick the **Prima call commerciale** template,
-click **Crea sessione**, choose **Demo (trascrizione simulata)** as the source
-and press **Avvia**. A scripted sales call plays in; the checklist fills in on
-its own, and items the classifier is unsure about wait for you to confirm.
+Open <http://localhost:5173>, type a title and click **Nuova riunione**
+(open **Opzioni** first to pick the **Prima call commerciale** template or
+write your own checklist), choose **Demo (trascrizione simulata)** as the
+source and press **Avvia**. A scripted sales call plays in: the notes fill in
+as it goes, and with the checklist panel open you see items tick themselves
+off, while those the classifier is unsure about wait for you to confirm.
 
 ---
 
@@ -61,9 +63,36 @@ Browser (React + Vite + TS)
 A cycle is skipped when too few new words arrived since the last one, so a
 quiet meeting costs nothing.
 
-### Checklist states
+### The interface
 
-![Live session: discussed items in green, candidates waiting for confirmation in amber](docs/assets/live-session.jpg)
+The look is a dark "Studio scuro" theme (Space Grotesk, Inter and JetBrains
+Mono, bundled locally; animations are switched off under
+`prefers-reduced-motion`).
+
+**Home.** A **Nuova riunione** box with the title, an **Opzioni** disclosure
+(checklist template or your own items) and the **Riunioni recenti** list:
+each meeting shows its state (*In pausa* with **Riprendi**, or *Terminata*
+with **Apri**) and, once ingested, a wiki chip such as *Wiki aggiornata*.
+
+![The meeting screen: notes as a document, subtitle strip at the bottom and the side rail on the right](docs/assets/live-session.jpg)
+
+**Meeting screen.** The notes are the centre of the page, written like a
+document: sections with one-line entries, new LLM lines flagged *nuovo*. A
+subtitle strip at the bottom shows the last two sentences of the transcript.
+The header carries the title, a live waveform of the incoming audio, the
+timer, the source picker, **Avvia** / **Interrompi** and **Termina riunione**.
+The side rail on the right opens the **Checklist**, **Suggerimenti**,
+**Trascrizione** and **Dev log** panels; each overlays the notes instead of
+squeezing them and closes with Escape.
+
+![The end-of-meeting summary: wiki pages written, links and undo, above the notes](docs/assets/wiki-summary.jpg)
+
+**After the meeting.** The screen becomes read-only and shows the wiki
+summary above the notes: the pages written with their outcome, links that
+open them in Obsidian, and **Annulla aggiornamento** (see
+[Personal wiki](#personal-wiki)).
+
+### Checklist states
 
 | State       | Set by                                                         |
 |-------------|----------------------------------------------------------------|
@@ -81,7 +110,7 @@ item makes it eligible again immediately.
 ### Live notes
 
 The notes editor is the main panel of the live view (checklist and
-suggestions sit beside it): it holds sections and text blocks that the `notes`
+suggestions open from the side rail): it holds sections and text blocks that the `notes`
 cycle writes as the meeting goes on. You can add and rename sections, and add,
 edit, move and delete blocks; notes are stored in their own tables
 (`note_sections`, `note_blocks`), each with an `author` (`llm` or `user`). The
@@ -138,7 +167,9 @@ transcript files, asks the LLM which pages to create or update (at most
 `WIKI_MAX_PAGES_PER_INGEST`), rewrites each page, then rebuilds `index.md` and
 appends to `log.md`. The transcript is cut to `WIKI_TRANSCRIPT_MAX_CHARS`
 (head and tail kept). The result is shown in the live view once the meeting
-has ended and is stored in its own table (`wiki_runs`).
+has ended and is stored in its own table (`wiki_runs`). `GET /api/wiki/runs`
+lists every run's status (with review and failed page counts), which the home
+uses for the wiki chips.
 
 Every page ends up as one of: **nuova**, **aggiornata**, **da controllare**
 (written, but some existing lines are gone from the new text: the removed
@@ -270,7 +301,7 @@ backend/app/
   main.py                  FastAPI app, CORS, lifespan (DB init + seeds)
   api/sessions.py          REST: sessions (+ /end), templates, item actions, suggestions
   api/notes.py             REST: live-notes sections and blocks
-  api/wiki.py              REST: wiki run status, retry, revert
+  api/wiki.py              REST: wiki run list (GET /api/wiki/runs), status, retry, revert
   api/ws.py                WebSocket: audio / text in, live updates out
   adapters/                OpenAI-compatible transcription + chat clients,
                            deterministic mock LLM, provider factory
@@ -296,11 +327,13 @@ backend/app/
   seeds/templates.py       default checklist templates
 
 frontend/src/
-  pages/                   PreSession (setup), LiveSession (live view)
-  components/              Checklist, Notes, Suggestions, Transcript, WikiSummary, controls, dev log
+  pages/                   PreSession (home), LiveSession (meeting screen)
+  components/              Notes, SubtitleStrip, SideRail, Checklist, Suggestions, Transcript,
+                           DevLog, WikiSummary, MeetingList, Waveform, SessionControls, icons
   hooks/                   audio capture, Chrome speech, demo script, WebSocket
   state/liveSession.ts     reducer for server-driven live state
-  lib/                     REST client, WS event parsing, types, demo script
+  lib/                     REST client, WS event parsing, types, demo script,
+                           subtitles, waveform, motion
 ```
 
 ---

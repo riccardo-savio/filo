@@ -7,9 +7,15 @@ interface Props {
 }
 
 const stateStyles: Record<ChecklistItem["state"], string> = {
-  open: "bg-white border-slate-200",
-  candidate: "bg-amber-50 border-amber-300",
-  discussed: "bg-emerald-50 border-emerald-300",
+  open: "border-ink-600 bg-ink-800",
+  candidate: "border-warn/40 bg-warn/5",
+  discussed: "border-ok/30 bg-ok/5",
+};
+
+const dotStyles: Record<ChecklistItem["state"], string> = {
+  open: "bg-ink-400",
+  candidate: "bg-warn",
+  discussed: "bg-ok",
 };
 
 const stateLabel: Record<ChecklistItem["state"], string> = {
@@ -49,26 +55,30 @@ function Item({ item }: { item: ChecklistItem }) {
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-baseline gap-2">
-            <span className="font-medium">{item.title}</span>
-            <span className="text-xs uppercase tracking-wide text-slate-500">
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 rounded-full ${dotStyles[item.state]}`}
+            />
+            <span className="font-medium text-white">{item.title}</span>
+            <span className="text-xs uppercase tracking-wide text-ink-300">
               {stateLabel[item.state]}
             </span>
           </div>
           {item.description && (
-            <p className="text-sm text-slate-600 mt-0.5">{item.description}</p>
+            <p className="mt-0.5 text-sm text-ink-300">{item.description}</p>
           )}
           {item.state === "discussed" && item.evidence && (
             <button
               type="button"
-              className="text-xs text-emerald-700 underline mt-1"
+              className="focus-ring mt-1 rounded text-xs text-violet-300 underline"
               onClick={() => setShowEvidence((v) => !v)}
             >
               {showEvidence ? "nascondi evidenza" : "mostra evidenza"}
             </button>
           )}
           {item.state === "discussed" && item.evidence && showEvidence && (
-            <blockquote className="text-sm italic text-slate-700 border-l-2 border-emerald-400 pl-2 mt-1">
+            <blockquote className="mt-1 border-l-2 border-ok pl-2 text-sm italic text-ink-100">
               "{item.evidence}"
             </blockquote>
           )}
@@ -79,7 +89,7 @@ function Item({ item }: { item: ChecklistItem }) {
               <button
                 type="button"
                 disabled={busy}
-                className="px-2 py-1 text-xs rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                className="btn-ghost px-2 py-1 text-xs text-ok hover:text-ok"
                 onClick={() => run(() => api.confirmItem(item.id))}
               >
                 Conferma
@@ -87,7 +97,7 @@ function Item({ item }: { item: ChecklistItem }) {
               <button
                 type="button"
                 disabled={busy}
-                className="px-2 py-1 text-xs rounded bg-slate-200 text-slate-800 hover:bg-slate-300 disabled:opacity-50"
+                className="btn-ghost px-2 py-1 text-xs"
                 onClick={() => run(() => api.rejectItem(item.id))}
               >
                 Rifiuta
@@ -98,7 +108,7 @@ function Item({ item }: { item: ChecklistItem }) {
             <button
               type="button"
               disabled={busy}
-              className="px-2 py-1 text-xs rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-50"
+              className="btn-ghost px-2 py-1 text-xs"
               onClick={() => run(() => api.toggleItem(item.id))}
             >
               {item.state === "open" ? "Segna come fatto" : "Riapri"}

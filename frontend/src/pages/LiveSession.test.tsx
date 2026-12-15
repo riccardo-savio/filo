@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -179,5 +185,186 @@ describe("LiveSession", () => {
 
     expect(await screen.findByText("una nota")).toBeTruthy();
     expect(api.listNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens Suggerimenti from the rail and closes it with Escape, focus back on its icon", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    act(() =>
+      socket.emit({
+        type: "suggestions_set",
+        suggestions: [
+          {
+            id: "g1",
+            title: "Budget",
+            description: null,
+            rationale: "se ne parla",
+            evidence: null,
+            confidence: "high",
+          },
+        ],
+      }),
+    );
+    expect(screen.queryByRole("region", { name: "Suggerimenti" })).toBeNull();
+
+    const railButton = screen.getByRole("button", { name: /^suggerimenti/i });
+    expect(railButton.textContent).toContain("1");
+    await userEvent.click(railButton);
+
+    const panel = screen.getByRole("region", { name: "Suggerimenti" });
+    expect(panel.textContent).toContain("Budget");
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByRole("region", { name: "Suggerimenti" })).toBeNull();
+    expect(document.activeElement).toBe(railButton);
+  });
+
+  it("closes the open panel with its close button and when its icon is clicked again", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    const railButton = screen.getByRole("button", {
+      name: /^trascrizione completa/i,
+    });
+
+    await userEvent.click(railButton);
+    expect(
+      screen.getByRole("region", { name: "Trascrizione completa" }),
+    ).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /^chiudi/i }));
+    expect(
+      screen.queryByRole("region", { name: "Trascrizione completa" }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(railButton);
+
+    await userEvent.click(railButton);
+    await userEvent.click(railButton);
+    expect(
+      screen.queryByRole("region", { name: "Trascrizione completa" }),
+    ).toBeNull();
+  });
+
+  it("closes the open panel with Escape pressed anywhere, e.g. in a note", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    act(() => socket.emit({ type: "notes_set", sections }));
+    const note = await screen.findByDisplayValue("una nota");
+    const railButton = screen.getByRole("button", { name: /^dev log/i });
+    await userEvent.click(railButton);
+    expect(screen.getByRole("region", { name: "Dev log" })).toBeTruthy();
+
+    act(() => note.focus());
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByRole("region", { name: "Dev log" })).toBeNull();
+    expect(document.activeElement).toBe(railButton);
+  });
+
+  it("ignores Escape while an IME composition is active", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: /^dev log/i }));
+    expect(screen.getByRole("region", { name: "Dev log" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape", isComposing: true });
+    expect(screen.getByRole("region", { name: "Dev log" })).toBeTruthy();
+  });
+
+  it("moves focus to the notes when the open panel disappears with the session ending", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    await userEvent.click(
+      screen.getByRole("button", { name: /^suggerimenti/i }),
+    );
+    expect(
+      screen
+        .getByRole("region", { name: "Suggerimenti" })
+        .contains(document.activeElement),
+    ).toBe(true);
+
+    act(() => socket.close(4005));
+
+    expect(await screen.findByText("Sessione terminata")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Suggerimenti" })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("region", { name: "Appunti" }),
+    );
+  });
+
+  it("offers Aggiungi checklist instead of the checklist icon when there are no items", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /^checklist/i })).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Aggiungi checklist" }),
+    );
+
+    expect(screen.getByRole("region", { name: "Checklist" })).toBeTruthy();
+    expect(
+      screen.getByPlaceholderText("Aggiungi un nuovo punto…"),
+    ).toBeTruthy();
+  });
+
+  it("shows the checklist icon with a badge for candidate items", () => {
+    const item = {
+      description: null,
+      evidence: null,
+      confidence: null,
+    };
+    render(
+      <LiveSession
+        session={{
+          ...session,
+          items: [
+            {
+              ...item,
+              id: "i1",
+              title: "Budget",
+              state: "candidate",
+              order: 0,
+            },
+            { ...item, id: "i2", title: "Tempi", state: "open", order: 1 },
+          ],
+        }}
+        onExit={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: /^checklist/i }).textContent,
+    ).toContain("1");
+    expect(
+      screen.queryByRole("button", { name: "Aggiungi checklist" }),
+    ).toBeNull();
+  });
+
+  it("shows the last sentence of the transcript as a subtitle", () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    act(() =>
+      socket.emit({
+        type: "transcript_set",
+        text: "Partiamo dal perimetro. Il go-live è a fine marzo.",
+      }),
+    );
+    expect(screen.getByText("Il go-live è a fine marzo.")).toBeTruthy();
+    expect(screen.getByText("Partiamo dal perimetro.")).toBeTruthy();
+  });
+
+  it("hides the subtitles and the live-only panels once the session has ended", async () => {
+    vi.mocked(api.listNotes).mockResolvedValue(sections);
+    render(
+      <LiveSession
+        session={{
+          ...session,
+          ended_at: "2026-01-01T01:00:00Z",
+          transcript: "Partiamo dal perimetro. Il go-live è a fine marzo.",
+        }}
+        onExit={vi.fn()}
+      />,
+    );
+    await screen.findByText("una nota");
+
+    expect(screen.queryByText("Il go-live è a fine marzo.")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^suggerimenti/i })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Aggiungi checklist" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^trascrizione completa/i }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^dev log/i })).toBeTruthy();
   });
 });

@@ -3,7 +3,17 @@ import { AddItemForm } from "../components/AddItemForm";
 import { Notes } from "../components/Notes";
 import { Checklist } from "../components/Checklist";
 import { DevLog } from "../components/DevLog";
+import {
+  IconChecklist,
+  IconClose,
+  IconLog,
+  IconPlus,
+  IconSparkle,
+  IconTranscript,
+} from "../components/icons";
 import { SessionControls } from "../components/SessionControls";
+import { SideRail, type PanelId, type RailPanel } from "../components/SideRail";
+import { SubtitleStrip } from "../components/SubtitleStrip";
 import { Suggestions } from "../components/Suggestions";
 import { Transcript } from "../components/Transcript";
 import { WikiSummary } from "../components/WikiSummary";
@@ -29,6 +39,11 @@ interface Props {
 /** Close code: the session ended (via /end elsewhere, or already ended). */
 const CODE_SESSION_ENDED = 4005;
 
+/** Focus the rail control (icon or "Aggiungi checklist") of a panel. */
+function focusRailEntry(rail: HTMLElement | null, id: PanelId) {
+  rail?.querySelector<HTMLElement>(`[data-panel-id="${id}"]`)?.focus();
+}
+
 export function LiveSession({ session, onExit }: Props) {
   const [live, dispatch] = useReducer(
     liveSessionReducer,
@@ -43,8 +58,12 @@ export function LiveSession({ session, onExit }: Props) {
   const [socketActive, setSocketActive] = useState(session.ended_at === null);
   const [connectionLost, setConnectionLost] = useState(false);
   const [ending, setEnding] = useState(false);
-  const [showTranscript, setShowTranscript] = useState(false);
-  const [showChecklistForm, setShowChecklistForm] = useState(false);
+  // Side panel picked on the rail (one at a time); see openPanel below.
+  const [activePanel, setActivePanel] = useState<PanelId | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
+  const notesRef = useRef<HTMLElement>(null);
+  const prevOpenPanel = useRef<PanelId | null>(null);
   // <Notes> flags blocks added after its first render as "nuovo": mount it
   // only once the server's full snapshot arrived so a reload or resume does
   // not flag every existing block.
@@ -199,13 +218,84 @@ export function LiveSession({ session, onExit }: Props) {
     setSocketActive(true);
   }
 
+  const panels: RailPanel[] = [
+    {
+      id: "checklist",
+      label: "Checklist",
+      icon: <IconChecklist />,
+      badge: items.filter((i) => i.state === "candidate").length,
+      visible: items.length > 0,
+    },
+    {
+      id: "suggestions",
+      label: "Suggerimenti",
+      icon: <IconSparkle />,
+      badge: suggestions.length,
+      visible: !ended,
+    },
+    {
+      id: "transcript",
+      label: "Trascrizione completa",
+      icon: <IconTranscript />,
+    },
+    { id: "log", label: "Dev log", icon: <IconLog /> },
+  ];
+
+  // The checklist panel also opens from "Aggiungi checklist" while there are
+  // no items yet; a panel whose content no longer applies closes by itself.
+  const canOpen = (id: PanelId) =>
+    id === "checklist"
+      ? items.length > 0 || !ended
+      : panels.find((p) => p.id === id)?.visible !== false;
+  const openPanel =
+    activePanel !== null && canOpen(activePanel) ? activePanel : null;
+  const openLabel = panels.find((p) => p.id === openPanel)?.label;
+
+  useEffect(() => {
+    const prev = prevOpenPanel.current;
+    prevOpenPanel.current = openPanel;
+    if (openPanel !== null) {
+      panelRef.current?.focus();
+      return;
+    }
+    // Closed by itself (its entry disappeared, e.g. the session ended):
+    // don't strand keyboard focus on <body>.
+    if (prev !== null && document.activeElement === document.body)
+      notesRef.current?.focus();
+  }, [openPanel]);
+
+  // Escape closes the open panel wherever the focus is, unless the focused
+  // control already used the key.
+  useEffect(() => {
+    if (openPanel === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      setActivePanel(null);
+      focusRailEntry(railRef.current, openPanel);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [openPanel]);
+
+  function togglePanel(id: PanelId) {
+    setActivePanel(openPanel === id ? null : id);
+  }
+
+  function closePanel() {
+    setActivePanel(null);
+    if (openPanel !== null) focusRailEntry(railRef.current, openPanel);
+  }
+
   return (
-    <div className="h-screen overflow-hidden flex flex-col bg-slate-100">
+    <div className="flex h-screen flex-col overflow-hidden bg-ink-900">
       <SessionControls
         title={session.title}
         startedAt={startedAt}
         source={source}
         recording={recording}
+        getLevel={
+          source === "chrome" || source === "demo" ? undefined : audio.getLevel
+        }
         ended={ended}
         ending={ending}
         offline={wsState !== "open"}
@@ -215,140 +305,144 @@ export function LiveSession({ session, onExit }: Props) {
         onEnd={() => void handleEnd()}
       />
       {connectionLost && !ended && (
-        <div className="px-4 py-2 bg-amber-50 text-amber-900 text-sm border-b border-amber-200 flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3 border-b border-warn/30 bg-warn/10 px-4 py-1.5 text-sm text-warn">
           <span>Connessione persa</span>
           <button
             type="button"
             onClick={handleReconnect}
-            className="px-3 py-1 rounded bg-amber-600 text-white hover:bg-amber-700"
+            className="btn px-2.5 py-0.5 text-xs"
           >
             Riconnetti
           </button>
         </div>
       )}
       {error && (
-        <div className="px-4 py-2 bg-rose-50 text-rose-800 text-sm border-b border-rose-200">
+        <div className="shrink-0 border-b border-bad/30 bg-bad/10 px-4 py-1.5 text-sm text-bad">
           {error}
         </div>
       )}
-      <main className="flex-1 grid md:grid-cols-[2fr_1fr] gap-4 p-4 min-h-0">
-        {/* Notes panel */}
-        <section className="flex flex-col min-h-0 rounded-xl bg-white shadow-sm border border-slate-200">
-          <header className="px-4 py-3 border-b border-slate-200">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
-              Appunti
-            </h2>
-          </header>
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {ended && <WikiSummary sessionId={session.id} onError={setError} />}
-            {notesLoaded ? (
-              <Notes
-                sessionId={session.id}
-                sections={notes}
-                readOnly={ended}
-                onError={setError}
-              />
-            ) : (
-              <p className="text-sm text-slate-400">Caricamento appunti…</p>
-            )}
-          </div>
-        </section>
 
-        <div className="flex flex-col gap-4 min-h-0">
-          {/* Checklist panel: only when there are items (or on demand) */}
-          {items.length > 0 ? (
-            <section className="flex flex-col min-h-0 flex-1 rounded-xl bg-white shadow-sm border border-slate-200">
-              <header className="px-4 py-3 border-b border-slate-200 flex items-baseline justify-between">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
-                  Checklist
-                </h2>
-                <span className="text-xs text-slate-400 tabular-nums">
-                  {items.filter((i) => i.state === "discussed").length}/
-                  {items.length} discussi
-                </span>
-              </header>
-              <div className="flex-1 overflow-y-auto p-4">
-                <Checklist items={items} />
-                {!ended && <AddItemForm onAdd={handleAdd} />}
-              </div>
+      <div className="relative flex min-h-0 flex-1">
+        {/* Notes: a centered document that scrolls on its own. Side panels
+            overlay it (absolute) so they never squeeze its width. */}
+        <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
+          <div className="mx-auto w-full max-w-[860px] space-y-4">
+            {ended && <WikiSummary sessionId={session.id} onError={setError} />}
+            <section
+              ref={notesRef}
+              tabIndex={-1}
+              aria-label="Appunti"
+              className="panel px-6 py-5 outline-none shadow-[0_0_0_1px_rgb(124_92_255/0.2),0_0_40px_rgb(124_92_255/0.1)] md:px-10"
+            >
+              <h2 className="label mb-3">Appunti</h2>
+              {notesLoaded ? (
+                <Notes
+                  sessionId={session.id}
+                  sections={notes}
+                  readOnly={ended}
+                  onError={setError}
+                />
+              ) : (
+                <p className="text-sm text-ink-300">Caricamento appunti…</p>
+              )}
             </section>
-          ) : (
-            !ended && (
-              <div>
+          </div>
+        </main>
+
+        {openPanel !== null && (
+          <section
+            ref={panelRef}
+            tabIndex={-1}
+            aria-label={openLabel}
+            className="panel slide-in-right absolute bottom-3 right-[52px] top-3 z-10 flex w-[380px] max-w-[calc(100%-64px)] flex-col shadow-2xl shadow-black/50 outline-none focus-visible:border-violet/60"
+          >
+            <header className="flex items-center justify-between gap-2 border-b border-ink-600 px-4 py-2.5">
+              <h2 className="label">{openLabel}</h2>
+              <div className="flex items-center gap-2">
+                {openPanel === "checklist" && items.length > 0 && (
+                  <span className="text-xs tabular-nums text-ink-300">
+                    {items.filter((i) => i.state === "discussed").length}/
+                    {items.length} discussi
+                  </span>
+                )}
+                {openPanel === "transcript" && (
+                  <span className="text-xs tabular-nums text-ink-300">
+                    {transcript.split(/\s+/).filter(Boolean).length} parole
+                  </span>
+                )}
                 <button
                   type="button"
-                  onClick={() => setShowChecklistForm((v) => !v)}
-                  className="text-sm text-slate-600 hover:text-slate-900"
+                  aria-label="Chiudi pannello"
+                  onClick={closePanel}
+                  className="btn-ghost h-7 w-7 p-0"
                 >
-                  + checklist
+                  <IconClose width={16} height={16} />
                 </button>
-                {showChecklistForm && <AddItemForm onAdd={handleAdd} />}
               </div>
-            )
-          )}
-
-          {/* Suggestions panel */}
-          <section className="flex flex-col min-h-0 rounded-xl bg-white shadow-sm border border-slate-200">
-            <header className="px-4 py-3 border-b border-slate-200 flex items-baseline justify-between">
-              <div className="flex items-center gap-2">
-                <span
-                  className={`inline-block w-2 h-2 rounded-full ${
-                    suggestions.length > 0
-                      ? "bg-amber-400 animate-pulse"
-                      : "bg-slate-300"
-                  }`}
-                />
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
-                  Suggerimenti
-                </h2>
-              </div>
-              <span className="text-xs text-slate-400 tabular-nums">
-                {suggestions.length === 0 ? "—" : suggestions.length}
-              </span>
             </header>
-            <div className="flex-1 overflow-y-auto p-4 flex flex-col">
-              <Suggestions
-                suggestions={suggestions}
-                onAccept={handleAcceptSuggestion}
-                onReject={handleRejectSuggestion}
-              />
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+              {openPanel === "checklist" && (
+                <>
+                  <Checklist items={items} />
+                  {!ended && <AddItemForm onAdd={handleAdd} />}
+                </>
+              )}
+              {openPanel === "suggestions" && (
+                <Suggestions
+                  suggestions={suggestions}
+                  onAccept={handleAcceptSuggestion}
+                  onReject={handleRejectSuggestion}
+                />
+              )}
+              {openPanel === "transcript" && (
+                <div className="min-h-0 flex-1">
+                  <Transcript text={transcript} />
+                </div>
+              )}
+              {openPanel === "log" && <DevLog entries={logs} />}
             </div>
           </section>
-        </div>
-      </main>
-
-      {/* Collapsed-by-default transcript — trusted, de-emphasized */}
-      <aside className="border-t border-slate-200 bg-white">
-        <button
-          type="button"
-          onClick={() => setShowTranscript((v) => !v)}
-          className="w-full flex items-center justify-between px-4 py-2 text-xs uppercase tracking-wider text-slate-500 hover:text-slate-800"
-        >
-          <span>
-            Trascrizione{" "}
-            <span className="normal-case text-slate-400">
-              · {transcript.split(/\s+/).filter(Boolean).length} parole
-            </span>
-          </span>
-          <span>{showTranscript ? "nascondi" : "mostra"}</span>
-        </button>
-        {showTranscript && (
-          <div className="h-40 px-4 pb-3">
-            <Transcript text={transcript} />
-          </div>
         )}
-      </aside>
 
-      <DevLog entries={logs} />
+        <div ref={railRef} className="flex">
+          <SideRail
+            panels={panels}
+            activeId={openPanel}
+            onToggle={togglePanel}
+            footer={
+              items.length === 0 &&
+              !ended && (
+                <button
+                  type="button"
+                  data-panel-id="checklist"
+                  aria-label="Aggiungi checklist"
+                  aria-expanded={openPanel === "checklist"}
+                  title="Aggiungi checklist"
+                  onClick={() => togglePanel("checklist")}
+                  className={`focus-ring flex h-9 w-9 items-center justify-center rounded-lg border border-dashed transition-colors ${
+                    openPanel === "checklist"
+                      ? "border-violet/40 bg-violet/20 text-white"
+                      : "border-ink-600 text-ink-300 hover:bg-ink-700 hover:text-ink-100"
+                  }`}
+                >
+                  <IconPlus />
+                </button>
+              )
+            }
+          />
+        </div>
+      </div>
 
-      <footer className="p-2 border-t border-slate-200 bg-white text-xs text-slate-500 flex justify-between">
+      {!ended && <SubtitleStrip text={transcript} />}
+
+      <footer className="flex shrink-0 justify-between border-t border-ink-600 px-4 py-1.5 text-xs text-ink-300">
         <span>
           WebSocket: <span className="tabular-nums">{wsState}</span>
         </span>
         <button
           type="button"
           onClick={onExit}
-          className="text-slate-700 hover:text-slate-900"
+          className="focus-ring rounded hover:text-ink-100"
         >
           ← torna al setup
         </button>

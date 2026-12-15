@@ -5,10 +5,10 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from app.models.wiki_run import PageOutcome, RunStatus, WikiRun
-from app.schemas.wiki import WikiPageOut, WikiRunOut
+from app.schemas.wiki import WikiPageOut, WikiRunOut, WikiRunSummaryOut
 from app.services import wiki_runner
 from app.services.wiki_git import WikiGitError
-from app.services.wiki_ingest import load_run
+from app.services.wiki_ingest import list_runs, load_run
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -62,6 +62,20 @@ async def _require_run(session_id: str) -> WikiRun:
     if run is None:
         raise HTTPException(status_code=404, detail="wiki run not found")
     return run
+
+
+@router.get("/wiki/runs", response_model=list[WikiRunSummaryOut])
+async def list_wiki_runs() -> list[WikiRunSummaryOut]:
+    runs = await asyncio.to_thread(list_runs)
+    return [
+        WikiRunSummaryOut(
+            session_id=run.session_id,
+            status=run.status,
+            review=sum(1 for p in run.pages if p.get("outcome") == PageOutcome.REVIEW),
+            failed=len(_failed_pages(run)),
+        )
+        for run in runs
+    ]
 
 
 @router.get("/sessions/{session_id}/wiki", response_model=WikiRunOut)
