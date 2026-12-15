@@ -22,6 +22,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from sqlalchemy import select
+
 from app.adapters.llm import LLMAdapter
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -62,6 +64,11 @@ _CONFLICT = "pagina modificata durante l'aggiornamento: non sovrascritta"
 def load_run(session_id: str) -> WikiRun | None:
     with SessionLocal() as db:
         return db.get(WikiRun, session_id)
+
+
+def list_runs() -> list[WikiRun]:
+    with SessionLocal() as db:
+        return list(db.scalars(select(WikiRun)))
 
 
 def save_run(session_id: str, **fields: Any) -> WikiRun:
