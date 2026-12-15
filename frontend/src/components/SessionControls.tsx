@@ -53,7 +53,10 @@ export function SessionControls({
 
   return (
     <header className="flex shrink-0 items-center justify-between gap-4 border-b border-ink-600 bg-ink-800 px-4 py-3">
-      <h1 className="min-w-0 truncate font-display text-lg font-semibold text-white">
+      <h1
+        title={title}
+        className="min-w-0 truncate font-display text-lg font-semibold text-white"
+      >
         {title}
       </h1>
       <div className="flex shrink-0 items-center gap-3">

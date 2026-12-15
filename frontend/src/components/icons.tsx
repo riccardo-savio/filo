@@ -66,35 +66,3 @@ export function IconClose(props: SVGProps<SVGSVGElement>) {
     </Icon>
   );
 }
-
-export function IconExternal(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <path d="M8 4H5a1 1 0 00-1 1v10a1 1 0 001 1h10a1 1 0 001-1v-3M11 4h5v5M16 4l-7 7" />
-    </Icon>
-  );
-}
-
-export function IconStop(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <rect x="5" y="5" width="10" height="10" rx="1.5" />
-    </Icon>
-  );
-}
-
-export function IconPlay(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <path d="M7 4.5v11l9-5.5z" />
-    </Icon>
-  );
-}
-
-export function IconPause(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <path d="M7 4.5v11M13 4.5v11" />
-    </Icon>
-  );
-}

@@ -140,10 +140,14 @@ export function WikiSummary({
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="font-medium text-white">{p.name}</span>
                 {p.outcome === "review" && p.removed.length > 0 ? (
-                  <details>
+                  <details className="group">
                     <summary
-                      className={`chip cursor-pointer ${OUTCOME_STYLE[p.outcome]}`}
+                      className={`chip focus-ring cursor-pointer ${OUTCOME_STYLE[p.outcome]}`}
                     >
+                      <span aria-hidden="true" className="mr-1 text-[10px]">
+                        <span className="group-open:hidden">▸</span>
+                        <span className="hidden group-open:inline">▾</span>
+                      </span>
                       {OUTCOME_LABEL[p.outcome]}
                     </summary>
                     <ul className="mt-1 list-disc pl-5 text-ink-300">

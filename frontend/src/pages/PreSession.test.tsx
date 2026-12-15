@@ -97,7 +97,7 @@ describe("PreSession", () => {
     );
   });
 
-  it("lists paused/ sessions and resumes one", async () => {
+  it("lists paused sessions and resumes one", async () => {
     const paused: Session = { ...session, id: "p1", title: "Riunione sospesa" };
     const done: Session = {
       ...session,

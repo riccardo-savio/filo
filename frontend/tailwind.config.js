@@ -1,5 +1,16 @@
 import colors from "tailwindcss/colors";
 
+// Deprecated aliases (reading them logs a warning) plus the scales we replace.
+const SKIP = new Set([
+  "lightBlue",
+  "warmGray",
+  "trueGray",
+  "coolGray",
+  "blueGray",
+  "violet",
+  "cyan",
+]);
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
@@ -8,7 +19,9 @@ export default {
     // Replace (not extend) the default violet/cyan scales so off-palette shades cannot be used.
     colors: {
       ...Object.fromEntries(
-        Object.entries(colors).filter(([k]) => k !== "violet" && k !== "cyan"),
+        Object.keys(colors)
+          .filter((k) => !SKIP.has(k))
+          .map((k) => [k, colors[k]]),
       ),
       violet: {
         DEFAULT: "#7c5cff",

@@ -65,7 +65,7 @@ Dark theme, notes-first meeting screen (notes document, subtitle strip with the 
 - Design tokens live in `frontend/tailwind.config.js`; shared component classes in `frontend/src/index.css`. Icons are inline SVGs in `components/icons.tsx`: no icon or component libraries. Fonts come only from `@fontsource/*` (Space Grotesk, Inter, JetBrains Mono), never a network font.
 - Palette rule: filled buttons use `violet-600`; violet text on dark surfaces uses `violet-300`; `violet` DEFAULT only for fills, borders, rings and waveform bars; cyan marks the user, success/warning/danger only states. Text contrast must stay at least 4.5:1 (never faint `#5d6578` for readable text); icon-only buttons need an `aria-label`.
 - Animations respect `prefers-reduced-motion` (`lib/motion.ts`).
-- Notes are single-line: newlines are collapsed to spaces when a block is saved.
+- Notes are single-line: the frontend collapses newlines to spaces when a user edit is saved (LLM text is not normalised there).
 - UI copy stays Italian; keep existing labels ("Avvia", "Termina riunione", ...) since tests rely on them.
 
 ## Non-goals (do not propose unless asked)
