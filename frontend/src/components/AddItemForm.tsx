@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 const FIELD =
-  "focus-ring rounded-md border border-ink-600 bg-ink-900 px-2 py-1 text-sm text-ink-100 placeholder:text-ink-400 focus-visible:ring-offset-0";
+  "focus-ring rounded-md border border-ink-600 bg-ink-900 px-2 py-1 text-sm text-ink-100 placeholder:text-ink-300 focus-visible:ring-offset-0";
 
 interface Props {
   onAdd: (title: string, description: string | null) => Promise<unknown> | void;

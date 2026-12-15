@@ -39,7 +39,7 @@ const FRESH_MS = 4000;
 
 // Inline inputs blend into the line: transparent, violet focus ring.
 const INPUT =
-  "focus-ring rounded-md bg-transparent px-2 py-1 text-sm text-ink-100 placeholder:text-ink-400 focus-visible:ring-offset-0";
+  "focus-ring rounded-md bg-transparent px-2 py-1 text-sm text-ink-100 placeholder:text-ink-300 focus-visible:ring-offset-0";
 
 export function Notes({ sessionId, sections, readOnly, onError }: Props) {
   // Tracked save; resolves to false (after reporting) when it failed.
@@ -480,7 +480,7 @@ function BlockRow({
         ) : (
           <span
             aria-hidden={!isFresh}
-            className={`chip border-violet/40 bg-violet/15 text-violet-300 transition-opacity duration-[4000ms] ${
+            className={`chip border-violet/40 bg-violet/15 text-violet-300 transition-opacity duration-300 ${
               isFresh ? "opacity-100" : "opacity-0"
             }`}
           >
