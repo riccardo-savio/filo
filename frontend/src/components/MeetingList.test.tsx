@@ -55,9 +55,26 @@ describe("MeetingList", () => {
     [run("s1", "pending"), "In corso…"],
     [run("s1", "running"), "In corso…"],
     [run("s1", "reverted"), "Annullata"],
+    [run("s1", "running", 0, 1), "In corso…"],
+    [run("s1", "reverted", 0, 1), "Annullata"],
   ])("wiki chip for %j is %s", (r, label) => {
     render(<MeetingList sessions={[sess(1)]} runs={[r]} onOpen={vi.fn()} />);
     expect(within(rowOf("Riunione 1")).getByText(label)).toBeTruthy();
+  });
+
+  it("reads naive backend timestamps as UTC", () => {
+    render(
+      <MeetingList
+        sessions={[sess(1, { created_at: "2026-12-15T10:03:00" })]}
+        runs={[]}
+        onOpen={vi.fn()}
+      />,
+    );
+    const hm = new Intl.DateTimeFormat("it-IT", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date("2026-12-15T10:03:00Z"));
+    expect(rowOf("Riunione 1").textContent).toContain(hm);
   });
 
   it("shows no wiki chip without a run", () => {

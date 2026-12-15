@@ -18,7 +18,8 @@ const dateFormat = new Intl.DateTimeFormat("it-IT", {
 
 /** "15 dic, 10:30" (dd MMM, HH:mm). */
 function formatDate(iso: string): string {
-  const d = new Date(iso);
+  // SQLite datetimes reach us as naive UTC: add the missing offset.
+  const d = new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`);
   if (Number.isNaN(d.getTime())) return "";
   const part = (t: string) =>
     dateFormat.formatToParts(d).find((x) => x.type === t)?.value ?? "";
@@ -26,12 +27,16 @@ function formatDate(iso: string): string {
 }
 
 function wikiChip(run: WikiRunSummary): { label: string; cls: string } | null {
-  if (run.status === "failed" || run.failed > 0)
-    return { label: "Wiki non riuscita", cls: "text-bad border-bad/40" };
+  const failed = {
+    label: "Wiki non riuscita",
+    cls: "text-bad border-bad/40",
+  };
+  if (run.status === "failed") return failed;
   if (run.status === "pending" || run.status === "running")
     return { label: "In corso…", cls: "text-violet-300 border-violet/50" };
   if (run.status === "reverted")
     return { label: "Annullata", cls: "text-ink-300" };
+  if (run.failed > 0) return failed;
   if (run.review > 0)
     return {
       label: `Da controllare (${run.review})`,

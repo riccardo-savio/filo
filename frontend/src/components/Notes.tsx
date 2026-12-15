@@ -257,7 +257,8 @@ export function Notes({ sessionId, sections, readOnly, onError }: Props) {
             if (title) void save(api.addSection(sessionId, title));
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") e.currentTarget.blur();
+            if (e.key === "Enter" && !e.nativeEvent.isComposing)
+              e.currentTarget.blur();
           }}
         />
       ) : (
@@ -354,7 +355,8 @@ function SectionView({
         }
         onBlur={renameOnBlur}
         onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Enter" && !e.nativeEvent.isComposing)
+            e.currentTarget.blur();
         }}
       />
       <ul className="mt-1 flex flex-col gap-0.5">

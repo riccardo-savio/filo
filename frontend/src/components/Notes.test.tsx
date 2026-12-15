@@ -431,4 +431,18 @@ describe("Notes line editor", () => {
     expect(document.activeElement).toBe(line);
     expect(api.patchBlock).not.toHaveBeenCalled();
   });
+
+  it("ignores Enter during IME composition in the section title inputs", async () => {
+    const user = userEvent.setup();
+    render(<Notes sessionId="x" sections={sections()} readOnly={false} />);
+    const title = screen.getByLabelText("Titolo sezione");
+    title.focus();
+    fireEvent.keyDown(title, { key: "Enter", isComposing: true });
+    expect(document.activeElement).toBe(title);
+
+    await user.click(screen.getByRole("button", { name: "+ sezione" }));
+    const input = screen.getByLabelText("Nuova sezione");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(document.activeElement).toBe(input);
+  });
 });

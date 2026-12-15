@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -249,6 +255,14 @@ describe("LiveSession", () => {
 
     expect(screen.queryByRole("region", { name: "Dev log" })).toBeNull();
     expect(document.activeElement).toBe(railButton);
+  });
+
+  it("ignores Escape while an IME composition is active", async () => {
+    render(<LiveSession session={session} onExit={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: /^dev log/i }));
+    expect(screen.getByRole("region", { name: "Dev log" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape", isComposing: true });
+    expect(screen.getByRole("region", { name: "Dev log" })).toBeTruthy();
   });
 
   it("moves focus to the notes when the open panel disappears with the session ending", async () => {

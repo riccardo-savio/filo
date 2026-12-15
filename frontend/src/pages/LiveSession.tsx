@@ -269,7 +269,7 @@ export function LiveSession({ session, onExit }: Props) {
   useEffect(() => {
     if (openPanel === null) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
       setActivePanel(null);
       focusRailEntry(railRef.current, openPanel);
     };
